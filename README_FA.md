@@ -1,6 +1,6 @@
 <div dir="rtl" align="right">
 
-# پس‌وال اندروید (پروکسی شفاف Magisk / KernelSU)
+# Noryx (پروکسی شفاف Magisk / KernelSU)
 
 [English](README.md) | [فارسی](README_FA.md)
 
@@ -18,51 +18,51 @@
   <tr>
     <td align="center" width="50%" valign="top">
       <strong>وضعیت سرویس و ترافیک زنده (تم تیره)</strong><br>
-      <img src="docs/screenshots/dashboard-status-dark.png" alt="Passwall Android Status Tab Dark Theme">
+      <img src="docs/screenshots/dashboard-status-dark.png" alt="Noryx Status Tab Dark Theme">
     </td>
     <td align="center" width="50%" valign="top">
-      <strong>تنظیمات DNS و استراتژی استعلام (تم روشن)</strong><br>
-      <img src="docs/screenshots/dashboard-dns-light.png" alt="Passwall Android DNS Tab Light Theme">
+      <strong>صفحه اصلی (تم روشن)</strong><br>
+      <img src="docs/screenshots/dashboard-status-light.png" alt="Noryx DNS Tab Light Theme">
     </td>
   </tr>
   <tr>
     <td align="center" width="50%" valign="top">
       <strong>دستگاه‌های متصل به هات‌اسپات و تتر USB (Clients)</strong><br>
-      <img src="docs/screenshots/dashboard-clients-dark.png" alt="Passwall Android Tethered Clients Tab">
+      <img src="docs/screenshots/dashboard-clients-dark.png" alt="Noryx Tethered Clients Tab">
     </td>
     <td align="center" width="50%" valign="top">
       <strong>تنظیمات DNS (تم تیره)</strong><br>
-      <img src="docs/screenshots/dashboard-dns-dark.png" alt="Passwall Android DNS Tab Dark Theme">
+      <img src="docs/screenshots/dashboard-dns-dark.png" alt="Noryx DNS Tab Dark Theme">
     </td>
   </tr>
   <tr>
     <td align="center" width="50%" valign="top">
       <strong>تفکیک و تونلینگ برنامه‌ها (Apps)</strong><br>
-      <img src="docs/screenshots/dashboard-apps-dark.png" alt="Passwall Android Apps Tab">
+      <img src="docs/screenshots/dashboard-apps-dark.png" alt="Noryx Apps Tab">
     </td>
     <td align="center" width="50%" valign="top">
       <strong>پشتیبان‌گیری و ویرایش کانفیگ (Config)</strong><br>
-      <img src="docs/screenshots/dashboard-config-dark.png" alt="Passwall Android Config Tab">
+      <img src="docs/screenshots/dashboard-config-dark.png" alt="Noryx Config Tab">
     </td>
   </tr>
   <tr>
     <td align="center" width="50%" valign="top">
       <strong>لاگ‌های زمان اجرا (Logs)</strong><br>
-      <img src="docs/screenshots/dashboard-logs-dark.png" alt="Passwall Android Logs Tab">
+      <img src="docs/screenshots/dashboard-logs-dark.png" alt="Noryx Logs Tab">
     </td>
     <td align="center" width="50%" valign="top">
-      <strong>نمای موبایل در مرورگر اندروید</strong><br>
-      <img src="docs/screenshots/dashboard-mobile-dark.png" alt="Passwall Android Mobile View" width="280">
+      <strong>سرورها (تم روشن)</strong><br>
+      <img src="docs/screenshots/dashboard-nodes-light.png" alt="Noryx Mobile View">
     </td>
   </tr>
   <tr>
     <td align="center" width="50%" valign="top">
       <strong>مدیریت سرورها و چندین سابسکریپشن</strong><br>
-      <img src="docs/screenshots/dashboard-nodes-dark.png" alt="Passwall Android Nodes and Subscriptions Tab">
+      <img src="docs/screenshots/dashboard-nodes-dark.png" alt="Noryx Nodes and Subscriptions Tab">
     </td>
     <td align="center" width="50%" valign="top">
       <strong>قوانین مکانی و مسیریابی ژئو (Geo Rules)</strong><br>
-      <img src="docs/screenshots/dashboard-geo-dark.png" alt="Passwall Android Geo Rules Tab">
+      <img src="docs/screenshots/dashboard-geo-dark.png" alt="Noryx Geo Rules Tab">
     </td>
   </tr>
 </table>
@@ -287,6 +287,7 @@ su -c passwall update-geo chocolate4u  # تغییر منبع به Chocolate4U/Ir
 
 ## نویسنده و توسعه‌دهنده
 
-- **توسعه‌دهنده:** [Incognito-Coder](https://github.com/Incognito-Coder)
+- **نگهدارنده Noryx:** [iArshman](https://github.com/iArshman)
+- **توسعه‌دهنده اصلی (موتور پروکسی):** [Incognito-Coder](https://github.com/Incognito-Coder) — Noryx یک فورک بازطراحی‌شده از [passwall-android](https://github.com/Incognito-Coder/passwall-android) است.
 
 </div>
