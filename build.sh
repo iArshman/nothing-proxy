@@ -72,10 +72,10 @@ CACHE_DIR=".cache/downloads/${XRAY_VER}"
 GEO_CACHE_DIR=".cache/downloads/geo/${GEO_SOURCE}"
 COMMON_DIR="dist/common"
 
-echo "Building Passwall Android version: ${MOD_VERSION} (versionCode: ${MOD_VERSION_CODE}, target: ${BUILD_TARGET}, geo: ${GEO_REPO}, author: Incognito-Coder)"
+echo "Building Noryx version: ${MOD_VERSION} (versionCode: ${MOD_VERSION_CODE}, target: ${BUILD_TARGET}, geo: ${GEO_REPO}, author: Incognito-Coder)"
 
 rm -rf dist tmp_dl
-rm -f "passwall-android-${MOD_VERSION}-"*.zip "passwall-android-${MOD_VERSION}-"*.zip.sha256
+rm -f "noryx-${MOD_VERSION}-"*.zip "noryx-${MOD_VERSION}-"*.zip.sha256
 mkdir -p "$COMMON_DIR/bin" "$COMMON_DIR/config" "${CACHE_DIR}/arm" "${CACHE_DIR}/arm64" "${GEO_CACHE_DIR}" .cache/downloads
 
 update_module_prop() {
@@ -151,7 +151,7 @@ fi
 package_target() {
   local target="$1"
   local stage_dir="dist/pkg-${target}"
-  local zip_name="passwall-android-${MOD_VERSION}-${target}.zip"
+  local zip_name="noryx-${MOD_VERSION}-${target}.zip"
 
   mkdir -p "$stage_dir"
   cp -pR "$COMMON_DIR/." "$stage_dir/"

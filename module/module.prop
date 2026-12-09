@@ -1,6 +1,6 @@
 id=passwall-android
-name=Passwall Transparent Proxy (Xray)
+name=Noryx
 version=v1.2.8
 versionCode=128
 author=Incognito-Coder
-description=OpenWrt Passwall-style transparent proxy for wlan, hotspot & NAT with Web UI (Android 6-16, ARMv7/ARM64).
+description=Transparent Xray proxy gateway for Wi-Fi, hotspot & tethering with a full app-style Web UI (Android 6-16, ARMv7/ARM64).

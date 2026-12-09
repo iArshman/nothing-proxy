@@ -28,6 +28,8 @@ function showMsg(txt) {
 }
 
 function showTab(name) {
+  document.body.setAttribute("data-tab", name);
+  if (typeof syncNav === "function") { syncNav(name); }
   var tabs = ["status", "nodes", "clients", "dns", "geo", "apps", "config", "logs"];
   for (var i = 0; i < tabs.length; i++) {
     var t = tabs[i];
@@ -555,6 +557,10 @@ function refreshStatus() {
 
     cachedNodes = d.nodes || [];
     renderNodes(d.nodes || [], d.active_node || "");
+    var hs = document.getElementById("heroNodeSub");
+    if (hs) {
+      hs.textContent = cachedNodes.length + " nodes" + (cachedSubs.length ? " \u00b7 " + cachedSubs.length + " subscription" + (cachedSubs.length > 1 ? "s" : "") : "");
+    }
   });
 }
 

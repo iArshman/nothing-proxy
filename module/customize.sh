@@ -52,7 +52,7 @@ if [ -f "$OLD_MOD/config/config.json" ]; then
   cp -f "$OLD_MOD/config/config.json" "$PERSIST_DIR/config.json"
 elif [ -f "$PERSIST_DIR/config.json" ]; then
   ui_print "- Restoring base Xray config from persistent storage"
-  cp -f "$PERSIST_DIR/config/config.json" "$MODPATH/config/config.json"
+  cp -f "$PERSIST_DIR/config.json" "$MODPATH/config/config.json"
 else
   # Fresh installation: initialize persistent backup
   cp -f "$MODPATH/config/config.json" "$PERSIST_DIR/config.json"

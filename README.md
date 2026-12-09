@@ -1,4 +1,4 @@
-# Passwall Android (Magisk / KernelSU Transparent Proxy)
+# Noryx (Magisk / KernelSU Transparent Proxy)
 
 [English](README.md) | [فارسی](README_FA.md)
 
@@ -6,6 +6,10 @@ OpenWrt Passwall-style transparent proxy module for Android 6.0 through Android 
 
 > **Project Origin & Disclaimer:**  
 > The name and concept of this project were inspired by OpenWrt's **Passwall** transparent proxy tool. However, this project is completely separate and independent from OpenWrt Passwall's source code—it was designed, engineered, and written from scratch in Go specifically for Android, Magisk, and KernelSU environments.
+
+## Credits
+
+Noryx is a redesigned fork of [Incognito-Coder/passwall-android](https://github.com/Incognito-Coder/passwall-android). The proxy engine (Go + Xray-core) is the original author's work; this fork adds a new app-style web UI and KernelSU WebUI support. The internal module id stays `passwall-android` so upgrades keep existing nodes and settings.
 
 ## Screenshots
 

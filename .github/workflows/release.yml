@@ -1,4 +1,4 @@
-name: Build & Release Passwall Android Magisk Module
+name: Build & Release Noryx (Magisk / KernelSU Module)
 
 on:
   push:
@@ -98,7 +98,7 @@ jobs:
           echo "Building module version: ${MOD_VER} (versionCode: ${MOD_CODE})..."
           chmod +x build.sh
           ./build.sh "${MOD_VER}" "${MOD_CODE}" "${XRAY_VER}" all "${GEO_SOURCE}"
-          ls -lh "passwall-android-${MOD_VER}-"*.zip
+          ls -lh "noryx-${MOD_VER}-"*.zip
 
       - name: Generate Release Notes from Commits
         env:
@@ -149,14 +149,14 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (github.event.inputs.module_version != '' && github.event.inputs.module_version || format('xray-{0}', steps.xray.outputs.tag)) }}
-          name: Passwall Android ${{ env.MOD_VER }} (Xray ${{ steps.xray.outputs.tag }})
+          name: Noryx ${{ env.MOD_VER }} (Xray ${{ steps.xray.outputs.tag }})
           body_path: ${{ env.NOTES_FILE }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            passwall-android-${{ env.MOD_VER }}-universal.zip
-            passwall-android-${{ env.MOD_VER }}-universal.zip.sha256
-            passwall-android-${{ env.MOD_VER }}-arm64-v8a.zip
-            passwall-android-${{ env.MOD_VER }}-arm64-v8a.zip.sha256
-            passwall-android-${{ env.MOD_VER }}-armeabi-v7a.zip
-            passwall-android-${{ env.MOD_VER }}-armeabi-v7a.zip.sha256
+            noryx-${{ env.MOD_VER }}-universal.zip
+            noryx-${{ env.MOD_VER }}-universal.zip.sha256
+            noryx-${{ env.MOD_VER }}-arm64-v8a.zip
+            noryx-${{ env.MOD_VER }}-arm64-v8a.zip.sha256
+            noryx-${{ env.MOD_VER }}-armeabi-v7a.zip
+            noryx-${{ env.MOD_VER }}-armeabi-v7a.zip.sha256

@@ -3,68 +3,104 @@
 
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-  <title>Passwall Android</title>
-  <script>(function () { try { if (localStorage.getItem("pw_theme") === "light") { document.documentElement.setAttribute("data-theme", "light"); } } catch (e) { } })();</script>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+  <title>Noryx</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 
 <body>
   <div class="app-shell">
 
-    <div class="top-deck">
-      <div class="card">
-        <div class="header">
-          <div class="brand-wrap">
-            <div class="brand-mark" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" />
-                <circle cx="12" cy="11" r="2.2" />
-                <path d="M12 13.2V17" />
-              </svg>
-            </div>
-            <div>
-              <div class="brand-title-row">
-                <span class="title">Passwall</span>
-                <span id="modVerBadge" class="badge-ver">--</span>
-              </div>
-              <div class="brand-sub">Android Transparent Gateway</div>
-            </div>
-          </div>
-          <div class="row">
-            <span id="statusBadge" class="badge off">LOADING</span>
-            <button id="themeToggleBtn" class="icon-btn" type="button" title="Toggle Light / Dark Theme"
-              aria-label="Toggle theme" onclick="toggleTheme()"></button>
+    <header class="appbar">
+      <div class="brand-wrap">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" />
+            <circle cx="12" cy="11" r="2.2" />
+            <path d="M12 13.2V17" />
+          </svg>
+        </div>
+        <span class="title">Noryx</span>
+        <span id="modVerBadge" class="badge-ver">--</span>
+      </div>
+      <span id="statusBadge" class="badge off">LOADING</span>
+      <button class="ib" type="button" title="Reconnect" aria-label="Reconnect" onclick="ctrl('restart')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>
+      </button>
+    </header>
+
+    <div class="home">
+      <div class="map" aria-hidden="true">
+        <span class="ring r3"></span><span class="ring r2"></span><span class="ring r1"></span><span class="pin"></span>
+      </div>
+
+      <section class="sheet">
+        <div class="label-row">
+          <span id="heroLabel" class="hero-label">Checking status</span>
+          <span id="heroUptime" class="hero-up"></span>
+        </div>
+
+        <div class="node-row">
+          <div id="heroCC" class="cc">--</div>
+          <div class="node-copy">
+            <div id="heroNode" class="hero-node is-empty">No node selected</div>
+            <div id="heroChips" class="chips"></div>
           </div>
         </div>
 
-        <div class="meta-mono" id="metaLine">Xray: -- | Netfilter: -- | PID: --</div>
+        <div class="tiles">
+          <div class="tile">
+            <small>Download <span class="arr rx">&#9660;</span></small>
+            <b id="heroRx">0 <em>B/s</em></b>
+            <i id="heroRxTotal">0 B total</i>
+            <svg viewBox="0 0 160 40" preserveAspectRatio="none" aria-hidden="true">
+              <path id="sparkRxFill" class="sp-fill rx" d="" /><path id="sparkRxLine" class="sp-line rx" d="" />
+            </svg>
+          </div>
+          <div class="tile">
+            <small>Upload <span class="arr tx">&#9650;</span></small>
+            <b id="heroTx">0 <em>B/s</em></b>
+            <i id="heroTxTotal">0 B total</i>
+            <svg viewBox="0 0 160 40" preserveAspectRatio="none" aria-hidden="true">
+              <path id="sparkTxFill" class="sp-fill tx" d="" /><path id="sparkTxLine" class="sp-line tx" d="" />
+            </svg>
+          </div>
+        </div>
 
-        <div class="telemetry-strip">
+        <div class="stats">
+          <div class="stat"><b id="heroLat">--</b><span>Latency</span></div>
+          <div class="stat"><b id="heroMode">--</b><span>Routing</span></div>
+          <div class="stat"><b id="heroBat">--</b><span>Battery</span></div>
+        </div>
+
+        <div class="conn-bar">
+          <span class="conn-label">Reachable</span>
+          <span id="connGoogle" class="conn-pill">Google: --</span>
+          <span id="connGithub" class="conn-pill">GitHub: --</span>
+          <button id="btnCheckConn" class="btn-sm" type="button" onclick="checkConn()">Check</button>
+        </div>
+        <div class="meta-mono" id="metaLine">Xray: -- | Netfilter: -- | PID: --</div>
+        <div hidden>
           <div id="statBattery" class="telemetry-cell">Battery: --</div>
           <div id="statModule" class="telemetry-cell">Module: --</div>
           <div id="statXray" class="telemetry-cell">Xray: --</div>
         </div>
 
-        <div class="conn-bar">
-          <span class="conn-label">Probes</span>
-          <span id="connGoogle" class="conn-pill">Google: --</span>
-          <span id="connGithub" class="conn-pill">GitHub: --</span>
-          <button id="btnCheckConn" class="btn-sm" type="button" onclick="checkConn()">Check</button>
-        </div>
+        <button class="cell-btn" type="button" onclick="showTab('nodes'); window.scrollTo(0, 0)">
+          <span class="cell-copy"><b>Switch node</b><span id="heroNodeSub">Choose a server or subscription</span></span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+        </button>
 
-        <div class="row mt-6">
-          <button class="btn-green flex-1" type="button" onclick="ctrl('start')">Start</button>
-          <button class="flex-1" type="button" onclick="ctrl('restart')">Restart</button>
-          <button class="btn-red flex-1" type="button" onclick="ctrl('stop')">Stop</button>
-        </div>
+        <button id="heroBtn" class="cta cta-go" type="button" onclick="heroToggle()">Connect</button>
         <div class="msg" id="toast"></div>
-      </div>
+      </section>
 
-      <div class="card">
+      <div class="card routing-card">
         <div class="header">
-          <div class="title">Routing Policy</div>
+          <div class="title">Routing</div>
           <span class="badge-ver">Xray Gateway</span>
         </div>
 
@@ -76,9 +112,9 @@
 
         <label class="toggle-row">
           <span class="toggle-copy">
-            <b>Proxy Local Device (Localhost)</b>
-            <span class="node-sub-prose">Disable to proxy only hotspot &amp; tethered clients while local phone apps
-              use direct WAN.</span>
+            <b>Proxy this phone too</b>
+            <span class="node-sub-prose">Turn off to proxy only hotspot &amp; tethered clients while apps on this
+              phone use your normal connection.</span>
           </span>
           <span class="switch">
             <input id="localhostProxyChk" type="checkbox" onchange="toggleLocalhostProxy(this.checked)">
@@ -88,15 +124,22 @@
       </div>
     </div>
 
-    <div class="tabs">
-      <div class="tab active" id="t-status" onclick="showTab('status')">Status</div>
-      <div class="tab" id="t-nodes" onclick="showTab('nodes')">Nodes &amp; Sub</div>
+    <nav class="tabs">
+      <div class="tab active" id="t-status" onclick="showTab('status')">Home</div>
+      <div class="tab" id="t-nodes" onclick="showTab('nodes')">Nodes</div>
       <div class="tab" id="t-clients" onclick="showTab('clients')">Clients</div>
-      <div class="tab" id="t-dns" onclick="showTab('dns')">DNS</div>
-      <div class="tab" id="t-geo" onclick="showTab('geo')">Geo Rules</div>
       <div class="tab" id="t-apps" onclick="showTab('apps')">Apps</div>
-      <div class="tab" id="t-config" onclick="showTab('config')">Config</div>
-      <div class="tab" id="t-logs" onclick="showTab('logs')">Logs</div>
+      <div class="tab" id="t-more" onclick="toggleMore()">More</div>
+    </nav>
+
+    <div id="moreSheet" class="more-bg hidden" onclick="toggleMore(false)">
+      <div class="more-card" onclick="event.stopPropagation()">
+        <div class="more-grab"></div>
+        <div class="tab" id="t-dns" onclick="showTab('dns')">DNS</div>
+        <div class="tab" id="t-geo" onclick="showTab('geo')">Geo Rules</div>
+        <div class="tab" id="t-config" onclick="showTab('config')">Config</div>
+        <div class="tab" id="t-logs" onclick="showTab('logs')">Logs</div>
+      </div>
     </div>
 
     <div id="p-status" class="card">
@@ -136,7 +179,7 @@
           <div class="stat-lbl" id="statCardBatteryStatus">Status: --</div>
         </div>
         <div class="stat-box">
-          <div class="stat-lbl">Passwall Module</div>
+          <div class="stat-lbl">Noryx Module</div>
           <div class="stat-val" id="statCardModuleCPU">CPU: --</div>
           <div class="stat-lbl" id="statCardModuleRAM">RAM: --</div>
         </div>
@@ -518,7 +561,7 @@
     <div id="p-config" class="card hidden">
       <div class="section-box">
         <div class="panel-heading">Backup &amp; Restore</div>
-        <div class="meta">Export or restore all Passwall settings (nodes, subscriptions, DNS, geo rules, split
+        <div class="meta">Export or restore all Noryx settings (nodes, subscriptions, DNS, geo rules, split
           tunneling, VLESS switcher, and base config.json).</div>
         <div class="row mb-8">
           <button id="btnDownloadBackup" class="btn-blue" type="button" onclick="downloadBackup()">Download Backup
@@ -902,6 +945,129 @@
   </div>
 
   <script src="/static/app.js"></script>
+  <script>
+    (function () {
+      function $(id) { return document.getElementById(id); }
+      var badge = $("statusBadge"), body = document.body, startKey = "pw_up_start";
+      var hist = { rx: [], tx: [] }, MAXPTS = 30;
+
+      function toBps(t) {
+        var m = /([\d.]+)\s*([KMGT]?)i?B\/s/i.exec(t || "");
+        if (!m) { return 0; }
+        var p = { "": 0, K: 1, M: 2, G: 3, T: 4 }[m[2].toUpperCase()];
+        return parseFloat(m[1]) * Math.pow(1024, p);
+      }
+      function speedHtml(t) {
+        var m = /([\d.]+)\s*([A-Za-z]+\/s)/.exec(t || "");
+        return m ? (m[1] + " <em>" + m[2] + "</em>") : "0 <em>B/s</em>";
+      }
+      function draw(key, ids) {
+        var h = hist[key], max = Math.max.apply(null, h.concat([1])), n = h.length, d = "";
+        if (n < 2) { return; }
+        for (var i = 0; i < n; i++) {
+          var x = (i / (MAXPTS - 1)) * 160 + (160 - ((n - 1) / (MAXPTS - 1)) * 160);
+          var y = 36 - (h[i] / max) * 30;
+          d += (i ? " L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+        }
+        $(ids + "Line").setAttribute("d", d);
+        $(ids + "Fill").setAttribute("d", d + " V40 H" + (160 - ((n - 1) / (MAXPTS - 1)) * 160).toFixed(1) + " Z");
+      }
+      function syncSpeed(srcId, dstId, key, ids) {
+        var t = $(srcId).textContent;
+        $(dstId).innerHTML = speedHtml(t);
+        hist[key].push(toBps(t)); if (hist[key].length > MAXPTS) { hist[key].shift(); }
+        draw(key, ids);
+      }
+      function mirrorTotal(srcId, dstId) {
+        $(dstId).textContent = ($(srcId).textContent || "").replace(/^Total:\s*/i, "") + " total";
+      }
+
+      function syncState() {
+        var txt = (badge.textContent || "").trim().toUpperCase();
+        var st = txt === "RUNNING" ? "on" : (txt === "STOPPED" ? "off" : "wait");
+        body.setAttribute("data-state", st);
+        $("heroLabel").textContent = st === "on" ? "SECURE CONNECTION" : (st === "off" ? "UNSECURED CONNECTION" : "CHECKING STATUS");
+        $("heroBtn").textContent = st === "on" ? "Disconnect" : "Connect";
+        $("heroBtn").className = st === "on" ? "cta cta-stop" : "cta cta-go";
+        try {
+          if (st === "on" && !localStorage.getItem(startKey)) { localStorage.setItem(startKey, String(Date.now())); }
+          if (st === "off") { localStorage.removeItem(startKey); }
+        } catch (e) { }
+        tickUptime();
+      }
+      function pad(n) { return (n < 10 ? "0" : "") + n; }
+      function tickUptime() {
+        var el = $("heroUptime"), s = null;
+        try { s = localStorage.getItem(startKey); } catch (e) { }
+        if (body.getAttribute("data-state") !== "on" || !s) { el.textContent = ""; return; }
+        var sec = Math.max(0, Math.floor((Date.now() - parseInt(s, 10)) / 1000));
+        el.textContent = pad(Math.floor(sec / 3600)) + ":" + pad(Math.floor(sec / 60) % 60) + ":" + pad(sec % 60);
+      }
+      setInterval(tickUptime, 1000);
+
+      function syncNode() {
+        var t = ($("statCardActiveNode").textContent || "").trim();
+        var none = !t || /no proxy node/i.test(t);
+        var parts = t.split(/\s*\u2022\s*/);
+        var name = none ? "No node selected" : parts[0];
+        $("heroNode").textContent = name;
+        $("heroNode").className = none ? "hero-node is-empty" : "hero-node";
+        var cc = none ? "--" : ((/\b([A-Z]{2})\b/.exec(name) || [])[1] || name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
+        $("heroCC").textContent = cc;
+        var chips = "";
+        if (!none) {
+          for (var i = 1; i < Math.min(parts.length, 3); i++) {
+            var c = parts[i].replace(/[<>&]/g, "");
+            chips += '<span class="chip">' + c + "</span>";
+          }
+        }
+        $("heroChips").innerHTML = chips;
+      }
+      function syncProbe() {
+        var m = /(\d+)\s*ms/.exec($("connGoogle").textContent || "");
+        $("heroLat").textContent = m ? (m[1] + " ms") : "--";
+      }
+      function syncMode() {
+        var ids = ["rule", "global", "direct"], v = "--";
+        for (var i = 0; i < ids.length; i++) {
+          if (/btn-active/.test($("mode-" + ids[i]).className)) { v = ids[i].charAt(0).toUpperCase() + ids[i].slice(1); }
+        }
+        $("heroMode").textContent = v;
+      }
+      function syncBat() {
+        var t = ($("statCardBattery").textContent || "").trim();
+        $("heroBat").textContent = t || "--";
+      }
+
+      var all = { childList: true, characterData: true, subtree: true, attributes: true };
+      function watch(id, fn) { new MutationObserver(fn).observe($(id), all); }
+      watch("statusBadge", syncState);
+      watch("statCardActiveNode", syncNode);
+      watch("statCardNetIn", function () { syncSpeed("statCardNetIn", "heroRx", "rx", "sparkRx"); });
+      watch("statCardNetOut", function () { syncSpeed("statCardNetOut", "heroTx", "tx", "sparkTx"); });
+      watch("statCardNetInTotal", function () { mirrorTotal("statCardNetInTotal", "heroRxTotal"); });
+      watch("statCardNetOutTotal", function () { mirrorTotal("statCardNetOutTotal", "heroTxTotal"); });
+      watch("connGoogle", syncProbe);
+      watch("statCardBattery", syncBat);
+      ["rule", "global", "direct"].forEach(function (m) { watch("mode-" + m, syncMode); });
+      syncState(); syncNode(); syncProbe(); syncMode(); syncBat();
+    })();
+
+    function heroToggle() { ctrl(document.body.getAttribute("data-state") === "on" ? "stop" : "start"); }
+    function toggleMore(force) {
+      var el = document.getElementById("moreSheet");
+      var open = (typeof force === "boolean") ? force : el.className.indexOf("hidden") !== -1;
+      el.className = open ? "more-bg" : "more-bg hidden";
+      var m = document.getElementById("t-more");
+      if (m) { m.className = (open || moreActive) ? "tab active" : "tab"; }
+    }
+    var moreActive = false;
+    function syncNav(name) {
+      moreActive = (name === "dns" || name === "geo" || name === "config" || name === "logs");
+      document.getElementById("moreSheet").className = "more-bg hidden";
+      document.getElementById("t-more").className = moreActive ? "tab active" : "tab";
+    }
+  </script>
 </body>
 
 </html>

@@ -349,7 +349,7 @@ func TestApiStatusResourceMetricsAndBattery(t *testing.T) {
 
 func TestWebUIStatusTabAndEditModalElements(t *testing.T) {
 	assertContainsAll(t, "web.DashboardHTML", web.DashboardHTML, []string{
-		`id="t-status" onclick="showTab('status')">Status</div>`,
+		`id="t-status" onclick="showTab('status')">Home</div>`,
 		`id="p-status" class="card"`,
 		`id="statBattery"`,
 		`id="statModule"`,
