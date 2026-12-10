@@ -3,13 +3,14 @@ set -euo pipefail
 
 # Allow passing version, versionCode, xray version, build target, and geo rules source via args or env:
 # Usage: ./build.sh [MOD_VERSION] [MOD_VERSION_CODE] [XRAY_VER] [BUILD_TARGET] [GEO_SOURCE]
-# BUILD_TARGET: all (default: universal + arm64-v8a + armeabi-v7a), universal, arm64-v8a, armeabi-v7a
+# BUILD_TARGET: all (default: universal + arm64-v8a + armeabi-v7a + x86_64), universal, arm64-v8a, armeabi-v7a, x86_64
 # GEO_SOURCE:   chocolate4u (default), fdeghy, loyalsoldier
-MOD_VERSION="${1:-${MOD_VERSION:-v1.0.0}}"
+MOD_VERSION="${1:-${MOD_VERSION:-v1.1.0}}"
 MOD_VERSION_CODE="${2:-${MOD_VERSION_CODE:-}}"
 XRAY_VER="${3:-${XRAY_VER:-v26.11.9}}"
 BUILD_TARGET="${4:-${BUILD_TARGET:-all}}"
 GEO_SOURCE="${5:-${GEO_SOURCE:-chocolate4u}}"
+HEV_TUN_VER="${HEV_TUN_VER:-2.21.0}"
 
 if [ -z "${MOD_VERSION_CODE}" ]; then
   if [[ "${MOD_VERSION}" =~ ^v?([0-9]+)\.([0-9]+)(\.([0-9]+))? ]]; then
@@ -18,7 +19,7 @@ if [ -z "${MOD_VERSION_CODE}" ]; then
     PATCH="${BASH_REMATCH[4]:-0}"
     MOD_VERSION_CODE=$(( 10#$MAJOR * 100 + 10#$MINOR * 10 + 10#$PATCH ))
   else
-    MOD_VERSION_CODE=$(grep -E '^versionCode=' module/module.prop 2>/dev/null | cut -d= -f2 || echo 100)
+    MOD_VERSION_CODE=$(grep -E '^versionCode=' module/module.prop 2>/dev/null | cut -d= -f2 || echo 110)
   fi
 fi
 
@@ -26,25 +27,35 @@ case "${BUILD_TARGET}" in
   all)
     NEED_ARM=true
     NEED_ARM64=true
-    PACKAGE_TARGETS=("universal" "arm64-v8a" "armeabi-v7a")
+    NEED_X86_64=true
+    PACKAGE_TARGETS=("universal" "arm64-v8a" "armeabi-v7a" "x86_64")
     ;;
   universal)
     NEED_ARM=true
     NEED_ARM64=true
+    NEED_X86_64=true
     PACKAGE_TARGETS=("universal")
     ;;
   arm64|arm64-v8a)
     NEED_ARM=false
     NEED_ARM64=true
+    NEED_X86_64=false
     PACKAGE_TARGETS=("arm64-v8a")
     ;;
   arm|armv7|armeabi-v7a)
     NEED_ARM=true
     NEED_ARM64=false
+    NEED_X86_64=false
     PACKAGE_TARGETS=("armeabi-v7a")
     ;;
+  x86_64|x64|amd64)
+    NEED_ARM=false
+    NEED_ARM64=false
+    NEED_X86_64=true
+    PACKAGE_TARGETS=("x86_64")
+    ;;
   *)
-    echo "Unsupported BUILD_TARGET '${BUILD_TARGET}' (expected: all, universal, arm64-v8a, armeabi-v7a)" >&2
+    echo "Unsupported BUILD_TARGET '${BUILD_TARGET}' (expected: all, universal, arm64-v8a, armeabi-v7a, x86_64)" >&2
     exit 1
     ;;
 esac
@@ -69,14 +80,15 @@ case "${GEO_SOURCE}" in
 esac
 
 CACHE_DIR=".cache/downloads/${XRAY_VER}"
+HEV_CACHE_DIR=".cache/downloads/hev-${HEV_TUN_VER}"
 GEO_CACHE_DIR=".cache/downloads/geo/${GEO_SOURCE}"
 COMMON_DIR="dist/common"
 
-echo "Building Nothing Proxy version: ${MOD_VERSION} (versionCode: ${MOD_VERSION_CODE}, target: ${BUILD_TARGET}, geo: ${GEO_REPO}, author: iArshman)"
+echo "Building Nothing Proxy version: ${MOD_VERSION} (versionCode: ${MOD_VERSION_CODE}, target: ${BUILD_TARGET}, xray: ${XRAY_VER}, hev-tun: ${HEV_TUN_VER}, geo: ${GEO_REPO}, author: iArshman)"
 
 rm -rf dist tmp_dl
 rm -f "nothing-proxy-${MOD_VERSION}-"*.zip "nothing-proxy-${MOD_VERSION}-"*.zip.sha256
-mkdir -p "$COMMON_DIR/bin" "$COMMON_DIR/config" "${CACHE_DIR}/arm" "${CACHE_DIR}/arm64" "${GEO_CACHE_DIR}" .cache/downloads
+mkdir -p "$COMMON_DIR/bin" "$COMMON_DIR/config" "${CACHE_DIR}/arm" "${CACHE_DIR}/arm64" "${CACHE_DIR}/x86_64" "${HEV_CACHE_DIR}/arm" "${HEV_CACHE_DIR}/arm64" "${HEV_CACHE_DIR}/x86_64" "${GEO_CACHE_DIR}" .cache/downloads
 
 update_module_prop() {
   local prop_file="$1"
@@ -91,6 +103,7 @@ prepare_arch() {
   local goarch="$2"
   local goarm="$3"
   local xray_asset="$4"
+  local hev_asset="$5"
   local out_arch_dir="dist/arch/${arch_dir}"
 
   mkdir -p "$out_arch_dir"
@@ -113,14 +126,29 @@ prepare_arch() {
     rm -f "tmp_dl/${arch_dir}.zip"
   fi
   cp "${CACHE_DIR}/${arch_dir}/xray" "$out_arch_dir/xray"
+
+  # 3. Download hev-socks5-tunnel Android binary for optional TUN mode (with local caching)
+  if [ -n "$hev_asset" ]; then
+    if [ ! -f "${HEV_CACHE_DIR}/${arch_dir}/hev-socks5-tunnel" ]; then
+      echo "Downloading hev-socks5-tunnel ${arch_dir} (${HEV_TUN_VER})..."
+      curl -fL "https://github.com/heiher/hev-socks5-tunnel/releases/download/${HEV_TUN_VER}/${hev_asset}" \
+        -o "${HEV_CACHE_DIR}/${arch_dir}/hev-socks5-tunnel"
+      chmod +x "${HEV_CACHE_DIR}/${arch_dir}/hev-socks5-tunnel"
+    fi
+    cp "${HEV_CACHE_DIR}/${arch_dir}/hev-socks5-tunnel" "$out_arch_dir/hev-socks5-tunnel"
+    chmod +x "$out_arch_dir/hev-socks5-tunnel"
+  fi
 }
 
 # Prepare architecture binaries as needed
 if [ "$NEED_ARM" = true ]; then
-  prepare_arch "arm" "arm" "7" "Xray-linux-arm32-v7a.zip"
+  prepare_arch "arm" "arm" "7" "Xray-linux-arm32-v7a.zip" "hev-socks5-tunnel-android-armeabi-v7a"
 fi
 if [ "$NEED_ARM64" = true ]; then
-  prepare_arch "arm64" "arm64" "" "Xray-android-arm64-v8a.zip"
+  prepare_arch "arm64" "arm64" "" "Xray-android-arm64-v8a.zip" "hev-socks5-tunnel-android-arm64-v8a"
+fi
+if [ "$NEED_X86_64" = true ]; then
+  prepare_arch "x86_64" "amd64" "" "Xray-linux-64.zip" "hev-socks5-tunnel-android-x86_64"
 fi
 rm -rf tmp_dl
 
@@ -163,6 +191,10 @@ package_target() {
   if [ "$target" = "universal" ] || [ "$target" = "arm64-v8a" ]; then
     mkdir -p "$stage_dir/bin/arm64"
     cp -pR dist/arch/arm64/. "$stage_dir/bin/arm64/"
+  fi
+  if [ "$target" = "universal" ] || [ "$target" = "x86_64" ]; then
+    mkdir -p "$stage_dir/bin/x86_64"
+    cp -pR dist/arch/x86_64/. "$stage_dir/bin/x86_64/"
   fi
 
   (cd "$stage_dir" && zip -r9 "../../${zip_name}" .)

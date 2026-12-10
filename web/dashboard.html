@@ -54,7 +54,7 @@
           </div>
           <div class="hero-banner-copy">
             <span id="heroLabel" class="hero-label">STANDBY</span>
-            <span id="metaLine" class="hero-meta-sub">Xray -- &middot; TPROXY &middot; SOCKS :10808</span>
+            <span id="metaLine" class="hero-meta-sub">Xray -- &middot; TPROXY</span>
           </div>
         </div>
         <div class="hero-banner-right">
@@ -85,7 +85,7 @@
         </div>
       </button>
 
-      <div class="tiles">
+      <div id="homeLiveFlow" class="tiles">
         <div class="tile">
           <div class="tile-top">
             <small>Download <span class="arr rx">&#9660;</span></small>
@@ -217,13 +217,13 @@
 
               <div class="n-popover-sep"></div>
               <div class="n-popover-lbl">SORT BY</div>
-              <button id="sortOpt-default" class="n-popover-item is-active" type="button"
+              <button id="sortOpt-default" class="n-popover-item" type="button"
                 onclick="setNodeSort('default')">
-                <span id="sortDot-default" class="n-popover-dot active" aria-hidden="true"></span>
+                <span id="sortDot-default" class="n-popover-dot" aria-hidden="true"></span>
                 <span style="flex:1">Default order</span>
               </button>
-              <button id="sortOpt-latency" class="n-popover-item" type="button" onclick="setNodeSort('latency')">
-                <span id="sortDot-latency" class="n-popover-dot" aria-hidden="true"></span>
+              <button id="sortOpt-latency" class="n-popover-item is-active" type="button" onclick="setNodeSort('latency')">
+                <span id="sortDot-latency" class="n-popover-dot active" aria-hidden="true"></span>
                 <span style="flex:1">Latency (Fastest)</span>
               </button>
               <button id="sortOpt-name" class="n-popover-item" type="button" onclick="setNodeSort('name')">
@@ -335,7 +335,7 @@
           <button class="np-btn btn-sm" type="button" onclick="closeNodePanels()">Close</button>
         </div>
         <textarea id="uriInput" class="np-textarea textarea-sm"
-          placeholder="vless:// | trojan:// | vmess:// | ss:// | hy2:// | wireguard:// | happ://crypt... | incy://crypt1/..."></textarea>
+          placeholder="vless:// | trojan:// | vmess:// | ss:// | hy2:// | wireguard:// | happ://crypt... | happ://routing/... | incy://crypt1/..."></textarea>
         <input id="nodeQrFileInput" type="file" accept="image/*" style="display:none"
           onchange="handleQrFileChange(event)">
         <div class="qr-import-bar">
@@ -482,7 +482,44 @@
         </div>
 
         <div id="appList" class="ns-app-list"></div>
+
+        <div class="ns-sec-lbl">LEAK PROTECTION</div>
+        <div class="ns-list">
+          <label class="ns-row">
+            <span id="appLeakGuardIco" class="ns-ico" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2l7 4v6c0 5-3.4 9.3-7 10-3.6-.7-7-5-7-10V6l7-4z" />
+                <path d="M9 12l2 2 4-4" />
+              </svg>
+            </span>
+            <span class="ns-copy">
+              <b>Bypassed-app leak guard</b>
+              <span id="appLeakGuardSub"><span class="ns-st-off">Off</span> &middot; Block bypassed apps from reaching local proxy ports</span>
+            </span>
+            <span class="switch">
+              <input id="appLeakGuardChk" type="checkbox" onchange="toggleAppLeakGuard(this.checked)">
+              <span class="slider"></span>
+            </span>
+          </label>
+        </div>
       </div>
+
+      <div class="split-list-head" style="margin-top:6px">
+        <div class="split-list-head-copy">
+          <span id="forceProxyLabel" class="ns-sec-lbl" style="padding:0">FORCE-PROXY APPS (0)</span>
+          <span class="split-mode-hint">Always tunnel via proxy, ignoring Geo/Direct bypass rules</span>
+        </div>
+        <button id="btnOpenForcePicker" class="add-app-inline-btn" type="button" onclick="openAppPicker('force')">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Add App
+        </button>
+      </div>
+      <div id="forceProxyEmpty" class="notice-bar">No force-proxy apps. Add apps here to override Geo/Direct bypass rules.</div>
+      <div id="forceProxyList" class="ns-app-list hidden"></div>
     </div>
 
     <!-- ================================================================
@@ -640,6 +677,48 @@
 
       <div class="ns-sec-lbl">CONNECTION</div>
       <div class="ns-list">
+        <button class="ns-row" type="button" onclick="openPickerSheet('stack')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 17 12 22 22 17" />
+              <polyline points="2 12 12 17 22 12" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Proxy stack</b>
+            <span id="settingsStackSub">Kernel TPROXY / REDIRECT transparent gateway</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsStackVal" class="ns-val">TPROXY</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="openPickerSheet('autoping')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Background auto-ping</b>
+            <span id="settingsAutoPingSub">Continuously measures servers &amp; ranks fastest on top</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsAutoPingVal" class="ns-val">5 min</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
         <button class="ns-row" type="button" onclick="showTab('subs')">
           <span class="ns-ico" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
@@ -891,6 +970,18 @@
       </div>
 
       <div class="probe-head-row">
+        <div class="ns-sec-lbl" style="padding:0">PRE-START DIAGNOSTICS</div>
+        <button id="btnRunDiagnostics" class="np-btn btn-blue btn-sm" type="button" onclick="runDiagnostics()">Run
+          Diagnostics</button>
+      </div>
+      <div id="diagChecksPanel" class="ns-panel">
+        <div id="diagChecksList" class="diag-list">
+          <div class="node-meta-mono">Tap Run Diagnostics to validate Xray config (<code>xray run -test</code>), Geo
+            files, TUN readiness &amp; ports.</div>
+        </div>
+      </div>
+
+      <div class="probe-head-row">
         <div class="ns-sec-lbl" style="padding:0">TUNNEL REACHABILITY PROBE</div>
         <button id="btnRunConnectivity" class="np-btn btn-sm" type="button" onclick="checkConnectivity()">Run Check</button>
       </div>
@@ -1115,9 +1206,9 @@
         Expose local SOCKS5 and HTTP proxy listeners for manual app configs or LAN/hotspot devices.
       </div>
 
-      <div class="ns-sec-lbl first">LISTENER PORTS</div>
+      <div class="ns-sec-lbl first">LISTENER PORTS &amp; TUN MTU</div>
       <div class="ns-panel">
-        <div class="field-grid">
+        <div class="field-grid mb-8">
           <div>
             <div class="field-lbl">SOCKS5 Port</div>
             <input id="socksPortInput" class="np-input" style="margin-bottom:0" type="number" min="1024" max="65535"
@@ -1128,6 +1219,11 @@
             <input id="httpPortInput" class="np-input" style="margin-bottom:0" type="number" min="1024" max="65535"
               value="10809" oninput="onPortsFieldChange()">
           </div>
+        </div>
+        <div>
+          <div class="field-lbl">TUN Interface MTU (1280&ndash;9000)</div>
+          <input id="tunMtuInput" class="np-input" style="margin-bottom:0" type="number" min="1280" max="9000"
+            value="8500" oninput="onPortsFieldChange()">
         </div>
       </div>
 
@@ -1863,6 +1959,35 @@
   </div>
 
   <!-- ================================================================
+       NODE TEST ERROR BOTTOM SHEET
+       ================================================================ -->
+  <div id="nodeErrorModal" class="modal-bg sheet-backdrop hidden"
+    onclick="if(event.target===this)closeNodeErrorSheet()">
+    <div class="modal-card ns-sheet-modal" role="dialog" aria-modal="true" aria-label="Server test error details">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="picker-head">
+        <div class="picker-head-copy">
+          <h2 id="nodeErrorTitle">Connection Failed</h2>
+          <span id="nodeErrorSub">--</span>
+        </div>
+        <button class="icon-back-btn" type="button" aria-label="Close error details" onclick="closeNodeErrorSheet()">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <pre id="nodeErrorDetail" class="np-pre node-error-pre">No error details recorded.</pre>
+      <div class="picker-footer">
+        <button id="btnNodeErrorRetest" type="button" class="np-btn btn-green flex-2"
+          onclick="retestErrorNode()">Retest Now</button>
+        <button id="btnNodeErrorEdit" type="button" class="np-btn flex-1"
+          onclick="editErrorNode()">Edit</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
        NODE EDIT MODAL
        ================================================================ -->
   <div id="nodeEditModal" class="modal-bg hidden" style="display:none"
@@ -2222,8 +2347,10 @@
   <script>
     (function () {
       function $(id) { return document.getElementById(id); }
-      var badge = $("statusBadge"), body = document.body, startKey = "pw_up_start";
+      var badge = $("statusBadge"), body = document.body;
       var hist = { rx: [], tx: [] }, MAXPTS = 30;
+      var prevState = "off";
+      var autoProbeTimer = null;
 
       function toBps(t) {
         var m = /([\d.]+)\s*([KMGT]?)i?B\/s/i.exec(t || "");
@@ -2234,6 +2361,11 @@
       function speedHtml(t) {
         var m = /([\d.]+)\s*([A-Za-z]+\/s)/.exec(t || "");
         return m ? (m[1] + " <em>" + m[2] + "</em>") : "0 <em>B/s</em>";
+      }
+      function clearSpark(ids) {
+        var ln = $(ids + "Line"), fl = $(ids + "Fill");
+        if (ln) ln.setAttribute("d", "");
+        if (fl) fl.setAttribute("d", "");
       }
       function draw(key, ids) {
         var h = hist[key], max = Math.max.apply(null, h.concat([1])), n = h.length, d = "";
@@ -2250,6 +2382,7 @@
       function syncSpeed(srcId, dstId, key, ids) {
         var el = $(srcId);
         if (!el) return;
+        if (body.getAttribute("data-state") !== "on") return;
         var t = el.textContent;
         $(dstId).innerHTML = speedHtml(t);
         hist[key].push(toBps(t)); if (hist[key].length > MAXPTS) { hist[key].shift(); }
@@ -2258,6 +2391,7 @@
       function mirrorTotal(srcId, dstId) {
         var el = $(srcId);
         if (!el) return;
+        if (body.getAttribute("data-state") !== "on") return;
         $(dstId).textContent = (el.textContent || "").replace(/^Total:\s*/i, "") + " total";
       }
 
@@ -2266,17 +2400,37 @@
         var st = txt === "RUNNING" ? "on" : (txt === "STOPPED" ? "off" : "wait");
         body.setAttribute("data-state", st);
 
+        if (st === "off") {
+          hist.rx = [];
+          hist.tx = [];
+          clearSpark("sparkRx");
+          clearSpark("sparkTx");
+          if (autoProbeTimer) { clearTimeout(autoProbeTimer); autoProbeTimer = null; }
+        } else if (st === "on" && prevState !== "on") {
+          if (window.nothingProxyProbeState === "untested" && !window.nothingProxyProbing) {
+            if (autoProbeTimer) clearTimeout(autoProbeTimer);
+            autoProbeTimer = setTimeout(function () {
+              autoProbeTimer = null;
+              if (body.getAttribute("data-state") === "on" && window.nothingProxyProbeState === "untested" && !window.nothingProxyProbing && typeof window.runHeroProbe === "function") {
+                window.runHeroProbe(true);
+              }
+            }, 1500);
+          }
+        }
+        prevState = st;
+
         var lbl = $("heroLabel");
         if (lbl) {
           var probing = !!window.nothingProxyProbing;
           var pState = window.nothingProxyProbeState || "untested";
-          var heroText = "CHECKING";
+          var heroText = "STANDBY";
           var toneCls = "";
-          if (probing) {
-            heroText = "PROBING...";
-            toneCls = "is-warn";
+          if (st === "wait") {
+            heroText = "CHECKING";
           } else if (st === "off") {
             heroText = "STANDBY";
+          } else if (probing) {
+            heroText = "CONNECTED";
           } else if (st === "on") {
             if (pState === "no_internet") {
               heroText = "NO INTERNET";
@@ -2284,9 +2438,6 @@
             } else if (pState === "failed") {
               heroText = "TUNNEL FAILED";
               toneCls = "is-err";
-            } else if (pState === "untested") {
-              heroText = "UNTESTED";
-              toneCls = "is-warn";
             } else {
               heroText = "CONNECTED";
             }
@@ -2301,21 +2452,22 @@
           btn.className = st === "on" ? "cta cta-stop" : "cta cta-go";
         }
 
-        try {
-          if (st === "on" && !localStorage.getItem(startKey)) { localStorage.setItem(startKey, String(Date.now())); }
-          if (st === "off") { localStorage.removeItem(startKey); }
-        } catch (e) { }
         tickUptime();
       }
       window.syncHeroBannerState = syncState;
 
       function pad(n) { return (n < 10 ? "0" : "") + n; }
       function tickUptime() {
-        var el = $("heroUptime"), s = null;
+        var el = $("heroUptime");
         if (!el) return;
-        try { s = localStorage.getItem(startKey); } catch (e) { }
-        if (body.getAttribute("data-state") !== "on" || !s) { el.textContent = "00:00:00"; return; }
-        var sec = Math.max(0, Math.floor((Date.now() - parseInt(s, 10)) / 1000));
+        if (body.getAttribute("data-state") !== "on") {
+          el.textContent = "00:00:00";
+          return;
+        }
+        var baseSec = Number(window.nothingProxyUptimeSec) || 0;
+        var syncedAt = Number(window.nothingProxyUptimeSyncMs) || Date.now();
+        var elapsed = Math.max(0, Math.floor((Date.now() - syncedAt) / 1000));
+        var sec = Math.max(0, baseSec + elapsed);
         el.textContent = pad(Math.floor(sec / 3600)) + ":" + pad(Math.floor(sec / 60) % 60) + ":" + pad(sec % 60);
       }
       setInterval(tickUptime, 1000);
@@ -2329,8 +2481,19 @@
         var name = none ? "Select a Server" : parts[0];
         $("heroNode").textContent = name;
         $("heroNode").className = none ? "server-pick-name is-empty" : "server-pick-name";
-        var cc = none ? "--" : ((/\b([A-Z]{2})\b/.exec(name) || [])[1] || name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
-        $("heroCC").textContent = cc;
+        var ccEl = $("heroCC");
+        if (ccEl) {
+          if (none) {
+            ccEl.innerHTML = "--";
+          } else if (typeof window.detectServerCountry === "function") {
+            var info = window.detectServerCountry(name, parts[2] || "");
+            ccEl.innerHTML = info.flag
+              ? ('<span class="cc-flag">' + info.flag + '</span>')
+              : info.code;
+          } else {
+            ccEl.textContent = ((/\b([A-Z]{2})\b/.exec(name) || [])[1] || name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
+          }
+        }
         var latPart = (!none && parts[3]) ? parts[3].replace(/^Latency:\s*/i, "").trim() : "--";
         $("heroLat").textContent = latPart || "--";
       }
@@ -2352,6 +2515,11 @@
 
       window.heroToggle = function () {
         var on = body.getAttribute("data-state") === "on";
+        if (!on && typeof window.canStartProxyNow === "function" && !window.canStartProxyNow()) {
+          if (typeof showMsg === "function") showMsg("Add a server first.");
+          if (typeof showTab === "function") showTab("nodes");
+          return;
+        }
         var b = $("heroBtn");
         b.disabled = true;
         b.textContent = on ? "Stopping\u2026" : "Connecting\u2026";

@@ -357,6 +357,52 @@ func OutboundMapToNode(ob map[string]interface{}, nameHint, group string) (domai
 	return node, true
 }
 
+// isRichFullXrayConfig returns true when obj is a complete provider Xray JSON config
+// containing advanced fields (balancers, observatory, dialerProxy chaining, routing rules, or custom dns)
+// that should be preserved intact rather than flattened to a single outbound.
+func isRichFullXrayConfig(obj map[string]interface{}, obs []interface{}) bool {
+	if obj == nil || len(obs) == 0 {
+		return false
+	}
+	if _, ok := obj["observatory"]; ok {
+		return true
+	}
+	if _, ok := obj["burstObservatory"]; ok {
+		return true
+	}
+	if routing, ok := obj["routing"].(map[string]interface{}); ok {
+		if balancers, ok := routing["balancers"].([]interface{}); ok && len(balancers) > 0 {
+			return true
+		}
+		if rules, ok := routing["rules"].([]interface{}); ok && len(rules) > 0 {
+			return true
+		}
+	}
+	if _, ok := obj["dns"].(map[string]interface{}); ok && len(obs) > 1 {
+		return true
+	}
+	proxyOutbounds := 0
+	for _, item := range obs {
+		obMap, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if ss, ok := obMap["streamSettings"].(map[string]interface{}); ok {
+			if so, ok := ss["sockopt"].(map[string]interface{}); ok {
+				if dp, _ := so["dialerProxy"].(string); strings.TrimSpace(dp) != "" {
+					return true
+				}
+			}
+		}
+		rawProto, _ := obMap["protocol"].(string)
+		switch NormalizeNodeProtocol(rawProto) {
+		case "vless", "vmess", "trojan", "shadowsocks", "hysteria2", "wireguard":
+			proxyOutbounds++
+		}
+	}
+	return proxyOutbounds > 1 && obj["routing"] != nil
+}
+
 // ExtractNodesFromJSONObj extracts proxy nodes from either an Xray full config object or a single outbound map.
 func ExtractNodesFromJSONObj(obj map[string]interface{}, group string) []domain.NodeProfile {
 	var nodes []domain.NodeProfile
@@ -369,6 +415,7 @@ func ExtractNodesFromJSONObj(obj map[string]interface{}, group string) []domain.
 	}
 
 	if obs, ok := obj["outbounds"].([]interface{}); ok {
+		richFull := isRichFullXrayConfig(obj, obs)
 		for _, item := range obs {
 			if obMap, ok := item.(map[string]interface{}); ok {
 				hint := remark
@@ -376,6 +423,11 @@ func ExtractNodesFromJSONObj(obj map[string]interface{}, group string) []domain.
 					hint = ""
 				}
 				if n, okNode := OutboundMapToNode(obMap, hint, group); okNode {
+					if richFull {
+						n.FullConfig = domain.DeepCloneMap(obj)
+						nodes = append(nodes, n)
+						return nodes
+					}
 					nodes = append(nodes, n)
 				}
 			}

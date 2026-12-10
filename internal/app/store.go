@@ -142,6 +142,9 @@ func SanitizePanelState(st *PanelState) {
 	if st.SelectedUIDs == nil {
 		st.SelectedUIDs = []int{}
 	}
+	if st.ForceProxyUIDs == nil {
+		st.ForceProxyUIDs = []int{}
+	}
 	if st.Nodes == nil {
 		st.Nodes = []NodeProfile{}
 	}
@@ -254,6 +257,11 @@ func SanitizePanelState(st *PanelState) {
 	ensureBoolPtrDefault(&st.BlockQUIC)
 	ensureBoolPtrDefault(&st.NetworkReapply)
 	ensureBoolPtrDefault(&st.SubSendHWID)
+	ensureBoolPtrDefault(&st.AppLeakGuard)
+	ensureBoolPtrDefault(&st.AutoPingEnabled)
+	st.ProxyStack = st.EffectiveProxyStack()
+	st.TunMTU = st.EffectiveTunMTU()
+	st.AutoPingMinutes = st.EffectiveAutoPingMinutes()
 	st.IPv6Mode = st.EffectiveIPv6Mode()
 	st.LocalSocksPort = st.EffectiveLocalSocksPort()
 	st.LocalHttpPort = st.EffectiveLocalHttpPort()
@@ -328,11 +336,17 @@ func ClonePanelState(st PanelState) PanelState {
 		out.SelectedUIDs = make([]int, len(st.SelectedUIDs))
 		copy(out.SelectedUIDs, st.SelectedUIDs)
 	}
+	if st.ForceProxyUIDs != nil {
+		out.ForceProxyUIDs = make([]int, len(st.ForceProxyUIDs))
+		copy(out.ForceProxyUIDs, st.ForceProxyUIDs)
+	}
 	out.DNS.DNSRedirect = domain.CloneBoolPtr(st.DNS.DNSRedirect)
 	out.AutoStart = domain.CloneBoolPtr(st.AutoStart)
 	out.BlockQUIC = domain.CloneBoolPtr(st.BlockQUIC)
 	out.NetworkReapply = domain.CloneBoolPtr(st.NetworkReapply)
 	out.SubSendHWID = domain.CloneBoolPtr(st.SubSendHWID)
+	out.AppLeakGuard = domain.CloneBoolPtr(st.AppLeakGuard)
+	out.AutoPingEnabled = domain.CloneBoolPtr(st.AutoPingEnabled)
 	out.Geo.BypassIran = domain.CloneBoolPtr(st.Geo.BypassIran)
 	out.Geo.BypassCN = domain.CloneBoolPtr(st.Geo.BypassCN)
 	out.Geo.BlockAds = domain.CloneBoolPtr(st.Geo.BlockAds)
@@ -347,6 +361,9 @@ func ClonePanelState(st PanelState) PanelState {
 		for i, n := range st.Nodes {
 			if n.Outbound != nil {
 				n.Outbound = domain.DeepCloneMap(n.Outbound)
+			}
+			if n.FullConfig != nil {
+				n.FullConfig = domain.DeepCloneMap(n.FullConfig)
 			}
 			out.Nodes[i] = n
 		}

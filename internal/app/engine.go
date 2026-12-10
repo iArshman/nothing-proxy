@@ -106,22 +106,35 @@ func configureKernelAndTether() {
 
 func setupPolicyRouting() error {
 	CleanupPolicyRouting()
+	st := LoadState()
 	if err := sys.RunCmd("ip", "-4", "rule", "add",
 		"fwmark", domain.FwMark+"/"+domain.FwMask,
 		"lookup", strconv.Itoa(domain.RouteTable),
 		"pref", strconv.Itoa(domain.RulePref)); err != nil {
 		return err
 	}
+	if len(st.ForceProxyUIDs) > 0 {
+		_ = sys.RunCmd("ip", "-4", "rule", "add",
+			"fwmark", domain.ForceProxyMark+"/"+domain.ForceProxyMask,
+			"lookup", strconv.Itoa(domain.RouteTable),
+			"pref", strconv.Itoa(domain.RulePref-1))
+	}
 	if err := sys.RunCmd("ip", "-4", "route", "add",
 		"local", "0.0.0.0/0", "dev", "lo",
 		"table", strconv.Itoa(domain.RouteTable)); err != nil {
 		return err
 	}
-	if LoadState().EffectiveIPv6Mode() == "proxy" {
+	if st.EffectiveIPv6Mode() == "proxy" {
 		sys.RunCmdIgnoreErr("ip", "-6", "rule", "add",
 			"fwmark", domain.FwMark+"/"+domain.FwMask,
 			"lookup", strconv.Itoa(domain.RouteTable),
 			"pref", strconv.Itoa(domain.RulePref))
+		if len(st.ForceProxyUIDs) > 0 {
+			sys.RunCmdIgnoreErr("ip", "-6", "rule", "add",
+				"fwmark", domain.ForceProxyMark+"/"+domain.ForceProxyMask,
+				"lookup", strconv.Itoa(domain.RouteTable),
+				"pref", strconv.Itoa(domain.RulePref-1))
+		}
 		sys.RunCmdIgnoreErr("ip", "-6", "route", "add",
 			"local", "::/0", "dev", "lo",
 			"table", strconv.Itoa(domain.RouteTable))
@@ -129,20 +142,65 @@ func setupPolicyRouting() error {
 	return nil
 }
 
+func setupTunPolicyRouting(st PanelState) error {
+	CleanupPolicyRouting()
+	if err := sys.RunCmd("ip", "-4", "rule", "add",
+		"fwmark", domain.FwMark+"/"+domain.FwMask,
+		"lookup", strconv.Itoa(domain.TunRouteTable),
+		"pref", strconv.Itoa(domain.TunRulePref)); err != nil {
+		return err
+	}
+	if err := sys.RunCmd("ip", "-4", "route", "replace",
+		"default", "dev", domain.TunIface,
+		"table", strconv.Itoa(domain.TunRouteTable)); err != nil {
+		return err
+	}
+	if len(st.ForceProxyUIDs) > 0 && useTproxy {
+		_ = sys.RunCmd("ip", "-4", "rule", "add",
+			"fwmark", domain.ForceProxyMark+"/"+domain.ForceProxyMask,
+			"lookup", strconv.Itoa(domain.RouteTable),
+			"pref", strconv.Itoa(domain.RulePref-1))
+		_ = sys.RunCmd("ip", "-4", "route", "replace",
+			"local", "0.0.0.0/0", "dev", "lo",
+			"table", strconv.Itoa(domain.RouteTable))
+	}
+	if st.EffectiveIPv6Mode() == "proxy" {
+		sys.RunCmdIgnoreErr("ip", "-6", "rule", "add",
+			"fwmark", domain.FwMark+"/"+domain.FwMask,
+			"lookup", strconv.Itoa(domain.TunRouteTable),
+			"pref", strconv.Itoa(domain.TunRulePref))
+		sys.RunCmdIgnoreErr("ip", "-6", "route", "replace",
+			"default", "dev", domain.TunIface,
+			"table", strconv.Itoa(domain.TunRouteTable))
+	}
+	return nil
+}
+
 // CleanupPolicyRouting removes Nothing Proxy policy routing rules and table entries.
 func CleanupPolicyRouting() {
 	sys.RunCmdIgnoreErr("ip", "-4", "rule", "del", "fwmark", domain.FwMark+"/"+domain.FwMask, "lookup", strconv.Itoa(domain.RouteTable))
+	sys.RunCmdIgnoreErr("ip", "-4", "rule", "del", "fwmark", domain.ForceProxyMark+"/"+domain.ForceProxyMask, "lookup", strconv.Itoa(domain.RouteTable))
 	sys.RunCmdIgnoreErr("ip", "-4", "route", "flush", "table", strconv.Itoa(domain.RouteTable))
 	sys.RunCmdIgnoreErr("ip", "-6", "rule", "del", "fwmark", domain.FwMark+"/"+domain.FwMask, "lookup", strconv.Itoa(domain.RouteTable))
+	sys.RunCmdIgnoreErr("ip", "-6", "rule", "del", "fwmark", domain.ForceProxyMark+"/"+domain.ForceProxyMask, "lookup", strconv.Itoa(domain.RouteTable))
 	sys.RunCmdIgnoreErr("ip", "-6", "route", "flush", "table", strconv.Itoa(domain.RouteTable))
+
+	sys.RunCmdIgnoreErr("ip", "-4", "rule", "del", "fwmark", domain.FwMark+"/"+domain.FwMask, "lookup", strconv.Itoa(domain.TunRouteTable))
+	sys.RunCmdIgnoreErr("ip", "-4", "route", "flush", "table", strconv.Itoa(domain.TunRouteTable))
+	sys.RunCmdIgnoreErr("ip", "-6", "rule", "del", "fwmark", domain.FwMark+"/"+domain.FwMask, "lookup", strconv.Itoa(domain.TunRouteTable))
+	sys.RunCmdIgnoreErr("ip", "-6", "route", "flush", "table", strconv.Itoa(domain.TunRouteTable))
 }
 
 func policyRoutingActive() bool {
+	return policyRoutingTableActive(domain.RouteTable)
+}
+
+func policyRoutingTableActive(table int) bool {
 	out, err := exec.Command("ip", "-4", "rule", "show").Output()
 	if err != nil {
 		return true
 	}
-	tableNeedle := "lookup " + strconv.Itoa(domain.RouteTable)
+	tableNeedle := "lookup " + strconv.Itoa(table)
 	for _, line := range strings.Split(string(out), "\n") {
 		if strings.Contains(line, tableNeedle) {
 			return true
@@ -224,6 +282,73 @@ func setupSharedInputForwardMasquerade(portStr string, st PanelState) {
 	}
 }
 
+// setupAppLeakGuard blocks bypassed apps from connecting directly to local SOCKS5/HTTP proxy ports on loopback.
+func setupAppLeakGuard(st PanelState) {
+	cleanupAppLeakGuard()
+	if !st.IsAppLeakGuard() || !st.LocalhostProxy || st.AppFilterMode == "whole" {
+		return
+	}
+	socksStr := strconv.Itoa(st.EffectiveLocalSocksPort())
+	httpStr := strconv.Itoa(st.EffectiveLocalHttpPort())
+
+	if err := sys.RunCmd("iptables", "-t", "filter", "-N", "NOTHING_LEAK"); err != nil {
+		return
+	}
+	_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+		"-m", "owner", "--gid-owner", strconv.Itoa(domain.XrayGID), "-j", "RETURN")
+	_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+		"-m", "owner", "--uid-owner", "0", "-j", "RETURN")
+
+	switch st.AppFilterMode {
+	case "bypass":
+		if len(st.SelectedUIDs) == 0 {
+			cleanupAppLeakGuard()
+			return
+		}
+		for _, uid := range st.SelectedUIDs {
+			uidStr := strconv.Itoa(uid)
+			_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+				"-o", "lo", "-m", "owner", "--uid-owner", uidStr,
+				"-p", "tcp", "--dport", socksStr, "-j", "REJECT", "--reject-with", "tcp-reset")
+			_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+				"-o", "lo", "-m", "owner", "--uid-owner", uidStr,
+				"-p", "udp", "--dport", socksStr, "-j", "REJECT")
+			_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+				"-o", "lo", "-m", "owner", "--uid-owner", uidStr,
+				"-p", "tcp", "--dport", httpStr, "-j", "REJECT", "--reject-with", "tcp-reset")
+		}
+	case "proxy":
+		allowed := map[int]bool{}
+		for _, uid := range st.SelectedUIDs {
+			allowed[uid] = true
+		}
+		for _, uid := range st.ForceProxyUIDs {
+			allowed[uid] = true
+		}
+		for uid := range allowed {
+			_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+				"-o", "lo", "-m", "owner", "--uid-owner", strconv.Itoa(uid), "-j", "RETURN")
+		}
+		_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+			"-o", "lo", "-m", "owner", "--uid-owner", "10000-99999999",
+			"-p", "tcp", "--dport", socksStr, "-j", "REJECT", "--reject-with", "tcp-reset")
+		_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+			"-o", "lo", "-m", "owner", "--uid-owner", "10000-99999999",
+			"-p", "udp", "--dport", socksStr, "-j", "REJECT")
+		_ = sys.RunCmd("iptables", "-t", "filter", "-A", "NOTHING_LEAK",
+			"-o", "lo", "-m", "owner", "--uid-owner", "10000-99999999",
+			"-p", "tcp", "--dport", httpStr, "-j", "REJECT", "--reject-with", "tcp-reset")
+	}
+
+	_ = sys.RunCmd("iptables", "-t", "filter", "-I", "OUTPUT", "1", "-j", "NOTHING_LEAK")
+}
+
+func cleanupAppLeakGuard() {
+	sys.RunCmdIgnoreErr("iptables", "-t", "filter", "-D", "OUTPUT", "-j", "NOTHING_LEAK")
+	sys.RunCmdIgnoreErr("iptables", "-t", "filter", "-F", "NOTHING_LEAK")
+	sys.RunCmdIgnoreErr("iptables", "-t", "filter", "-X", "NOTHING_LEAK")
+}
+
 func setupTproxyIptables() error {
 	st := LoadState()
 	dnsRedirect := st.DNS.IsDNSRedirect()
@@ -266,6 +391,16 @@ func setupTproxyIptables() error {
 		_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE", "-d", cidr, "-j", "RETURN")
 	}
 
+	if len(st.ForceProxyUIDs) > 0 {
+		fpPort := strconv.Itoa(domain.ForceProxyPort)
+		fpMark := domain.ForceProxyMark + "/" + domain.ForceProxyMask
+		for _, proto := range []string{"tcp", "udp"} {
+			_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE",
+				"-m", "mark", "--mark", fpMark, "-p", proto,
+				"-j", "TPROXY", "--on-port", fpPort, "--on-ip", "127.0.0.1", "--tproxy-mark", fpMark)
+		}
+	}
+
 	for _, proto := range []string{"tcp", "udp"} {
 		if err := sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE",
 			"-p", proto,
@@ -289,6 +424,21 @@ func setupTproxyIptables() error {
 		}
 		for _, cidr := range domain.BypassCIDRsV4 {
 			_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT", "-d", cidr, "-j", "RETURN")
+		}
+
+		// Force-Proxy UIDs always route to force-proxy-in (port 12346), bypassing geo/direct rules.
+		if len(st.ForceProxyUIDs) > 0 {
+			fpMark := domain.ForceProxyMark + "/" + domain.ForceProxyMask
+			for _, uid := range st.ForceProxyUIDs {
+				uidStr := strconv.Itoa(uid)
+				for _, proto := range []string{"tcp", "udp"} {
+					_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+						"-m", "owner", "--uid-owner", uidStr,
+						"-p", proto, "-j", "MARK", "--set-xmark", fpMark)
+				}
+				_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+					"-m", "owner", "--uid-owner", uidStr, "-j", "RETURN")
+			}
 		}
 
 		switch st.AppFilterMode {
@@ -324,6 +474,7 @@ func setupTproxyIptables() error {
 
 	setupQUICBlockIptables(st, true)
 	setupDoTBlockIptables(st)
+	setupAppLeakGuard(st)
 
 	if err := sys.RunCmd("iptables", "-t", "mangle", "-I", "PREROUTING", "1", "-j", "NOTHING_PRE"); err != nil {
 		return err
@@ -333,6 +484,14 @@ func setupTproxyIptables() error {
 	}
 
 	_ = sys.RunCmd("iptables", "-I", "INPUT", "1", "-m", "mark", "--mark", markSpec, "-j", "ACCEPT")
+	if len(st.ForceProxyUIDs) > 0 {
+		fpMark := domain.ForceProxyMark + "/" + domain.ForceProxyMask
+		fpPort := strconv.Itoa(domain.ForceProxyPort)
+		_ = sys.RunCmd("iptables", "-I", "INPUT", "1", "-m", "mark", "--mark", fpMark, "-j", "ACCEPT")
+		for _, proto := range []string{"tcp", "udp"} {
+			_ = sys.RunCmd("iptables", "-I", "INPUT", "1", "-p", proto, "--dport", fpPort, "-j", "ACCEPT")
+		}
+	}
 	setupSharedInputForwardMasquerade(tproxyTarget, st)
 	if st.EffectiveIPv6Mode() == "proxy" {
 		if err := setupTproxyIPv6Iptables(st); err != nil {
@@ -512,6 +671,15 @@ func setupRedirectIptables() error {
 			_ = sys.RunCmd("iptables", "-t", "nat", "-A", "NOTHING_NAT_OUT", "-d", cidr, "-j", "RETURN")
 		}
 
+		if len(st.ForceProxyUIDs) > 0 {
+			fpPort := strconv.Itoa(domain.ForceProxyPort)
+			for _, uid := range st.ForceProxyUIDs {
+				_ = sys.RunCmd("iptables", "-t", "nat", "-A", "NOTHING_NAT_OUT",
+					"-m", "owner", "--uid-owner", strconv.Itoa(uid),
+					"-p", "tcp", "-j", "REDIRECT", "--to-ports", fpPort)
+			}
+		}
+
 		switch st.AppFilterMode {
 		case "proxy":
 			for _, uid := range st.SelectedUIDs {
@@ -536,6 +704,8 @@ func setupRedirectIptables() error {
 		}
 	}
 
+	setupAppLeakGuard(st)
+
 	if err := sys.RunCmd("iptables", "-t", "nat", "-I", "PREROUTING", "1", "-j", "NOTHING_NAT_PRE"); err != nil {
 		return err
 	}
@@ -543,7 +713,131 @@ func setupRedirectIptables() error {
 		return err
 	}
 
+	if len(st.ForceProxyUIDs) > 0 {
+		fpPort := strconv.Itoa(domain.ForceProxyPort)
+		_ = sys.RunCmd("iptables", "-I", "INPUT", "1", "-p", "tcp", "--dport", fpPort, "-j", "ACCEPT")
+	}
 	setupSharedInputForwardMasquerade(redirPort, st)
+	return nil
+}
+
+func setupTunIptables(st PanelState) error {
+	dnsRedirect := st.DNS.IsDNSRedirect()
+	markSpec := domain.FwMark + "/" + domain.FwMask
+
+	if err := sys.RunCmd("iptables", "-t", "mangle", "-N", "NOTHING_PRE"); err != nil {
+		return err
+	}
+	if err := sys.RunCmd("iptables", "-t", "mangle", "-N", "NOTHING_OUT"); err != nil {
+		return err
+	}
+
+	// Never re-route packets already coming from tun0 or carrying BypassMark.
+	_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE", "-i", domain.TunIface, "-j", "RETURN")
+	_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE",
+		"-m", "mark", "--mark", domain.BypassHex+"/"+domain.BypassHex, "-j", "RETURN")
+
+	_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+		"-m", "owner", "--gid-owner", strconv.Itoa(domain.XrayGID), "-j", "RETURN")
+	_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+		"-m", "mark", "--mark", domain.BypassHex+"/"+domain.BypassHex, "-j", "RETURN")
+
+	if !dnsRedirect {
+		for _, proto := range []string{"tcp", "udp"} {
+			_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE", "-p", proto, "--dport", "53", "-j", "RETURN")
+			_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT", "-p", proto, "--dport", "53", "-j", "RETURN")
+		}
+	}
+
+	sys.RunCmdIgnoreErr("iptables", "-t", "mangle", "-A", "NOTHING_PRE",
+		"-m", "addrtype", "--dst-type", "LOCAL", "-j", "RETURN")
+	for _, cidr := range domain.BypassCIDRsV4 {
+		_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE", "-d", cidr, "-j", "RETURN")
+	}
+	if len(st.ForceProxyUIDs) > 0 && useTproxy {
+		fpPort := strconv.Itoa(domain.ForceProxyPort)
+		fpMark := domain.ForceProxyMark + "/" + domain.ForceProxyMask
+		for _, proto := range []string{"tcp", "udp"} {
+			_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE",
+				"-m", "mark", "--mark", fpMark, "-p", proto,
+				"-j", "TPROXY", "--on-port", fpPort, "--on-ip", "127.0.0.1", "--tproxy-mark", fpMark)
+		}
+	}
+	for _, proto := range []string{"tcp", "udp"} {
+		if err := sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_PRE",
+			"-p", proto, "-j", "MARK", "--set-xmark", markSpec); err != nil {
+			return err
+		}
+	}
+
+	if !st.LocalhostProxy {
+		_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT", "-j", "RETURN")
+	} else {
+		for _, cidr := range domain.BypassCIDRsV4 {
+			_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT", "-d", cidr, "-j", "RETURN")
+		}
+		if len(st.ForceProxyUIDs) > 0 {
+			fpMark := markSpec
+			if useTproxy {
+				fpMark = domain.ForceProxyMark + "/" + domain.ForceProxyMask
+			}
+			for _, uid := range st.ForceProxyUIDs {
+				uidStr := strconv.Itoa(uid)
+				for _, proto := range []string{"tcp", "udp"} {
+					_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+						"-m", "owner", "--uid-owner", uidStr,
+						"-p", proto, "-j", "MARK", "--set-xmark", fpMark)
+				}
+				_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+					"-m", "owner", "--uid-owner", uidStr, "-j", "RETURN")
+			}
+		}
+
+		switch st.AppFilterMode {
+		case "proxy":
+			for _, uid := range st.SelectedUIDs {
+				uidStr := strconv.Itoa(uid)
+				for _, proto := range []string{"tcp", "udp"} {
+					_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+						"-m", "owner", "--uid-owner", uidStr,
+						"-p", proto, "-j", "MARK", "--set-xmark", markSpec)
+				}
+			}
+		case "whole":
+			for _, proto := range []string{"tcp", "udp"} {
+				if err := sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+					"-p", proto, "-j", "MARK", "--set-xmark", markSpec); err != nil {
+					return err
+				}
+			}
+		default:
+			for _, uid := range st.SelectedUIDs {
+				_ = sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+					"-m", "owner", "--uid-owner", strconv.Itoa(uid), "-j", "RETURN")
+			}
+			for _, proto := range []string{"tcp", "udp"} {
+				if err := sys.RunCmd("iptables", "-t", "mangle", "-A", "NOTHING_OUT",
+					"-p", proto, "-j", "MARK", "--set-xmark", markSpec); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	setupQUICBlockIptables(st, true)
+	setupDoTBlockIptables(st)
+	setupAppLeakGuard(st)
+
+	if err := sys.RunCmd("iptables", "-t", "mangle", "-I", "PREROUTING", "1", "-j", "NOTHING_PRE"); err != nil {
+		return err
+	}
+	if err := sys.RunCmd("iptables", "-t", "mangle", "-I", "OUTPUT", "1", "-j", "NOTHING_OUT"); err != nil {
+		return err
+	}
+	_ = sys.RunCmd("iptables", "-I", "FORWARD", "1", "-o", domain.TunIface, "-j", "ACCEPT")
+	_ = sys.RunCmd("iptables", "-I", "FORWARD", "1", "-i", domain.TunIface, "-j", "ACCEPT")
+	_ = sys.RunCmd("iptables", "-t", "nat", "-I", "POSTROUTING", "1", "-o", domain.TunIface, "-j", "MASQUERADE")
+	setupSharedInputForwardMasquerade(strconv.Itoa(domain.TproxyPort), st)
 	return nil
 }
 
@@ -571,8 +865,14 @@ func CleanupIptables() {
 	for _, cidr := range []string{"192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8"} {
 		sys.RunCmdIgnoreErr("iptables", "-t", "nat", "-D", "POSTROUTING", "-s", cidr, "-j", "MASQUERADE")
 	}
+	sys.RunCmdIgnoreErr("iptables", "-t", "nat", "-D", "POSTROUTING", "-o", domain.TunIface, "-j", "MASQUERADE")
 
+	fpMark := domain.ForceProxyMark + "/" + domain.ForceProxyMask
+	fpPort := strconv.Itoa(domain.ForceProxyPort)
 	sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-m", "mark", "--mark", markSpec, "-j", "ACCEPT")
+	sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-m", "mark", "--mark", fpMark, "-j", "ACCEPT")
+	sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-p", "tcp", "--dport", fpPort, "-j", "ACCEPT")
+	sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-p", "udp", "--dport", fpPort, "-j", "ACCEPT")
 	sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-p", "tcp", "--dport", tproxyTarget, "-j", "ACCEPT")
 	sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-p", "udp", "--dport", tproxyTarget, "-j", "ACCEPT")
 	sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-p", "tcp", "--dport", "1053", "-j", "ACCEPT")
@@ -588,6 +888,8 @@ func CleanupIptables() {
 		sys.RunCmdIgnoreErr("iptables", "-D", "INPUT", "-p", "tcp", "--dport", strconv.Itoa(p), "-j", "ACCEPT")
 	}
 
+	sys.RunCmdIgnoreErr("iptables", "-D", "FORWARD", "-o", domain.TunIface, "-j", "ACCEPT")
+	sys.RunCmdIgnoreErr("iptables", "-D", "FORWARD", "-i", domain.TunIface, "-j", "ACCEPT")
 	sys.RunCmdIgnoreErr("iptables", "-D", "FORWARD", "-p", "udp", "--dport", "443", "-j", "REJECT")
 	sys.RunCmdIgnoreErr("iptables", "-D", "FORWARD", "-p", "udp", "--dport", "443", "-j", "DROP")
 	sys.RunCmdIgnoreErr("iptables", "-D", "FORWARD", "-p", "tcp", "--dport", "853", "-j", "REJECT", "--reject-with", "tcp-reset")
@@ -613,6 +915,7 @@ func CleanupIptables() {
 	sys.RunCmdIgnoreErr("ip6tables", "-D", "FORWARD", "-j", "DROP")
 	sys.RunCmdIgnoreErr("ip6tables", "-D", "OUTPUT", "-j", "REJECT")
 	cleanupTproxyIPv6Chains()
+	cleanupAppLeakGuard()
 	cleanupKillSwitchIptables()
 }
 
@@ -783,7 +1086,71 @@ func SuperviseXray(stopCh <-chan struct{}, doneCh chan<- struct{}) {
 	}
 }
 
-// StartProxyEngine configures kernel/iptables rules, writes runtime JSON, and launches SuperviseXray.
+// SuperviseHevTun runs and supervises hev-socks5-tunnel when TUN stack is active.
+func SuperviseHevTun(stopCh <-chan struct{}, doneCh chan<- struct{}) {
+	defer close(doneCh)
+	for {
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+
+		log.Println("[nothing-proxy] starting hev-socks5-tunnel (tun0)...")
+		cmd := exec.Command(HevTunBin, HevTunConfig)
+		cmd.Stdout = LogSink
+		cmd.Stderr = LogSink
+		sys.ConfigureProcessCredentials(cmd, 0, domain.XrayGID)
+
+		if err := cmd.Start(); err != nil {
+			log.Printf("[nothing-proxy] hev-socks5-tunnel start error: %v; retrying in 3s", err)
+			select {
+			case <-stopCh:
+				return
+			case <-time.After(3 * time.Second):
+			}
+			continue
+		}
+
+		waitCh := make(chan error, 1)
+		go func() {
+			waitCh <- cmd.Wait()
+		}()
+
+		select {
+		case <-stopCh:
+			log.Println("[nothing-proxy] stopping hev-socks5-tunnel...")
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			select {
+			case <-waitCh:
+			case <-time.After(2 * time.Second):
+				_ = cmd.Process.Kill()
+			}
+			return
+		case err := <-waitCh:
+			log.Printf("[nothing-proxy] hev-socks5-tunnel exited (%v); restarting in 2s...", err)
+			select {
+			case <-stopCh:
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+}
+
+func waitForTunInterface(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	sysPath := filepath.Join("/sys/class/net", domain.TunIface)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(sysPath); err == nil {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
+}
+
+// StartProxyEngine configures kernel/iptables rules, writes runtime JSON, and launches SuperviseXray (and hev-tun in TUN mode).
 func StartProxyEngine() error {
 	engineMu.Lock()
 	defer engineMu.Unlock()
@@ -792,18 +1159,74 @@ func StartProxyEngine() error {
 		return nil
 	}
 
-	CleanupIptables()
-	configureKernelAndTether()
-	if LoadState().OnePlusFix {
-		ApplyVendorGMSFix()
+	st := LoadState()
+	if st.ProxyMode != "direct" && !HasValidActiveNode(st) {
+		return fmt.Errorf("no server configured or selected; add and select a server first")
 	}
-	InvalidateXrayVersion()
 
 	if err := PrepareRuntimeConfig(useTproxy); err != nil {
 		return err
 	}
+	if _, statErr := os.Stat(XrayBin); statErr == nil {
+		if _, testErr := RunXrayConfigTest(RuntimeConfig); testErr != nil {
+			return fmt.Errorf("xray config check failed: %v", testErr)
+		}
+	}
 
-	if useTproxy {
+	CleanupIptables()
+	configureKernelAndTether()
+	if st.OnePlusFix {
+		ApplyVendorGMSFix()
+	}
+	InvalidateXrayVersion()
+
+	wantTun := st.EffectiveProxyStack() == "tun"
+	if wantTun && !IsHevTunAvailable() {
+		log.Printf("[nothing-proxy] TUN stack selected but %s not found; falling back to TPROXY/REDIRECT", HevTunBin)
+		wantTun = false
+	}
+
+	if wantTun {
+		if err := os.WriteFile(HevTunConfig, []byte(BuildHevTunConfigYAML(st)), 0644); err != nil {
+			return fmt.Errorf("write tun config: %v", err)
+		}
+		hevStopCh = make(chan struct{})
+		hevDoneCh = make(chan struct{})
+		go SuperviseHevTun(hevStopCh, hevDoneCh)
+		if !waitForTunInterface(2500 * time.Millisecond) {
+			close(hevStopCh)
+			<-hevDoneCh
+			hevStopCh = nil
+			hevDoneCh = nil
+			log.Printf("[nothing-proxy] %s interface did not appear in time; falling back to TPROXY/REDIRECT", domain.TunIface)
+			wantTun = false
+		}
+	}
+
+	if wantTun {
+		if err := setupTunPolicyRouting(st); err != nil {
+			if hevStopCh != nil {
+				close(hevStopCh)
+				<-hevDoneCh
+				hevStopCh = nil
+				hevDoneCh = nil
+			}
+			CleanupPolicyRouting()
+			return err
+		}
+		if err := setupTunIptables(st); err != nil {
+			if hevStopCh != nil {
+				close(hevStopCh)
+				<-hevDoneCh
+				hevStopCh = nil
+				hevDoneCh = nil
+			}
+			CleanupIptables()
+			CleanupPolicyRouting()
+			return err
+		}
+		activeStack = "tun"
+	} else if useTproxy {
 		if err := setupPolicyRouting(); err != nil {
 			return err
 		}
@@ -811,33 +1234,43 @@ func StartProxyEngine() error {
 			CleanupPolicyRouting()
 			return err
 		}
+		activeStack = "tproxy"
 	} else {
 		if err := setupRedirectIptables(); err != nil {
 			return err
 		}
+		activeStack = "redirect"
 	}
 
 	SetProbeState("untested")
 	xrayStopCh = make(chan struct{})
 	xrayDoneCh = make(chan struct{})
 	engineActive = true
+	connectedSince = time.Now()
+	TrafficMonitor.ResetTrafficStats(ProcNetDevPath, ProcNetRoutePath)
 	go SuperviseXray(xrayStopCh, xrayDoneCh)
 
 	modeName := "REDIRECT (nat)"
-	if useTproxy {
+	switch activeStack {
+	case "tun":
+		modeName = fmt.Sprintf("TUN (%s · MTU %d)", domain.TunIface, st.EffectiveTunMTU())
+	case "tproxy":
 		modeName = "TPROXY (mangle)"
 	}
 	log.Printf("[nothing-proxy] proxy engine active (%s)", modeName)
+	go BroadcastStatusSnapshot()
 	return nil
 }
 
-// StopProxyEngine stops Xray and tears down all iptables and policy routing rules.
+// StopProxyEngine stops Xray (and hev-socks5-tunnel if running) and tears down all iptables and policy routing rules.
 func StopProxyEngine() {
 	engineMu.Lock()
 	defer engineMu.Unlock()
 
 	SetProbeState("untested")
 	if !engineActive {
+		connectedSince = time.Time{}
+		activeStack = ""
 		CleanupIptables()
 		CleanupPolicyRouting()
 		if LoadState().KillSwitch {
@@ -846,16 +1279,26 @@ func StopProxyEngine() {
 		return
 	}
 
+	if hevStopCh != nil {
+		close(hevStopCh)
+		<-hevDoneCh
+		hevStopCh = nil
+		hevDoneCh = nil
+		_ = os.Remove(HevTunConfig)
+	}
 	close(xrayStopCh)
 	<-xrayDoneCh
 	SetXrayPID(0)
 	CleanupIptables()
 	CleanupPolicyRouting()
 	engineActive = false
+	activeStack = ""
+	connectedSince = time.Time{}
 	if LoadState().KillSwitch {
 		applyKillSwitchIptables()
 	}
 	log.Println("[nothing-proxy] proxy engine stopped")
+	go BroadcastStatusSnapshot()
 }
 
 // RestartProxyEngine stops the active proxy engine and starts it cleanly again.
@@ -920,6 +1363,7 @@ func WatchdogLoop() {
 			lastRouteSig = readDefaultRouteSignature()
 			continue
 		}
+		stack := GetActiveStack()
 
 		curRouteSig := readDefaultRouteSignature()
 		routeChanged := curRouteSig != "" && lastRouteSig != "" && curRouteSig != lastRouteSig
@@ -929,11 +1373,21 @@ func WatchdogLoop() {
 			engineMu.Lock()
 			CleanupIptables()
 			configureKernelAndTether()
-			if tproxy {
+			switch stack {
+			case "tun":
+				stNow := LoadState()
+				_ = setupTunPolicyRouting(stNow)
+				_ = setupTunIptables(stNow)
+			case "tproxy":
 				_ = setupPolicyRouting()
 				_ = setupTproxyIptables()
-			} else {
-				_ = setupRedirectIptables()
+			default:
+				if tproxy {
+					_ = setupPolicyRouting()
+					_ = setupTproxyIptables()
+				} else {
+					_ = setupRedirectIptables()
+				}
 			}
 			engineMu.Unlock()
 			continue
@@ -953,7 +1407,20 @@ func WatchdogLoop() {
 			}
 		}
 
-		if tproxy {
+		switch stack {
+		case "tun":
+			preErr := sys.RunCmd("iptables", "-t", "mangle", "-C", "PREROUTING", "-j", "NOTHING_PRE")
+			outErr := sys.RunCmd("iptables", "-t", "mangle", "-C", "OUTPUT", "-j", "NOTHING_OUT")
+			if preErr != nil || outErr != nil || !policyRoutingTableActive(domain.TunRouteTable) {
+				log.Println("[nothing-proxy] watchdog: restoring flushed TUN/policy routing rules...")
+				engineMu.Lock()
+				stNow := LoadState()
+				CleanupIptables()
+				_ = setupTunPolicyRouting(stNow)
+				_ = setupTunIptables(stNow)
+				engineMu.Unlock()
+			}
+		case "tproxy":
 			preErr := sys.RunCmd("iptables", "-t", "mangle", "-C", "PREROUTING", "-j", "NOTHING_PRE")
 			outErr := sys.RunCmd("iptables", "-t", "mangle", "-C", "OUTPUT", "-j", "NOTHING_OUT")
 			if preErr != nil || outErr != nil || !policyRoutingActive() {
@@ -964,7 +1431,7 @@ func WatchdogLoop() {
 				_ = setupTproxyIptables()
 				engineMu.Unlock()
 			}
-		} else {
+		default:
 			preErr := sys.RunCmd("iptables", "-t", "nat", "-C", "PREROUTING", "-j", "NOTHING_NAT_PRE")
 			outErr := sys.RunCmd("iptables", "-t", "nat", "-C", "OUTPUT", "-j", "NOTHING_NAT_OUT")
 			if preErr != nil || outErr != nil {

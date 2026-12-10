@@ -37,9 +37,11 @@ type (
 var (
 	BaseDir          = "/data/adb/modules/nothing-proxy"
 	XrayBin          = BaseDir + "/bin/xray"
+	HevTunBin        = BaseDir + "/bin/hev-socks5-tunnel"
 	BaseConfig       = BaseDir + "/config/config.json"
 	StateFile        = BaseDir + "/config/state.json"
 	RuntimeConfig    = "/dev/nothing-proxy-xray.json"
+	HevTunConfig     = "/dev/nothing-proxy-hev.yml"
 	AssetDir         = BaseDir + "/bin"
 	LogFile          = "/data/adb/nothing-proxy.log"
 	PidFile          = "/dev/nothing-proxy.pid"
@@ -55,7 +57,7 @@ var (
 		"/data/vendor/dhcp/*lease*",
 	}
 	WebListenAddr    = "0.0.0.0:9090"
-	AppVersion       = "v1.0.0"
+	AppVersion       = "v1.1.0"
 	DefaultGeoSource = "chocolate4u"
 
 	PersistDir        = "/data/adb/nothing-proxy"
@@ -69,12 +71,16 @@ var (
 	TrafficMonitor  = sys.NewTrafficMonitor()
 	TetherCmdRunner sys.TetherCommandRunner
 
-	stateMu      sync.Mutex
-	engineMu     sync.Mutex
-	engineActive bool
-	useTproxy    bool
-	xrayStopCh   chan struct{}
-	xrayDoneCh   chan struct{}
+	stateMu        sync.Mutex
+	engineMu       sync.Mutex
+	engineActive   bool
+	useTproxy      bool
+	activeStack    string // "tproxy", "redirect", or "tun"
+	connectedSince time.Time
+	xrayStopCh     chan struct{}
+	xrayDoneCh     chan struct{}
+	hevStopCh      chan struct{}
+	hevDoneCh      chan struct{}
 
 	xrayVerMu         sync.Mutex
 	cachedXrayVer     string
@@ -89,6 +95,33 @@ var (
 	probeStateMu sync.Mutex
 	probeState   = "untested"
 )
+
+// GetActiveStack returns the currently active proxy stack label ("tun", "tproxy", or "redirect").
+func GetActiveStack() string {
+	engineMu.Lock()
+	defer engineMu.Unlock()
+	if activeStack != "" {
+		return activeStack
+	}
+	if useTproxy {
+		return "tproxy"
+	}
+	return "redirect"
+}
+
+// GetConnectedUptimeSec returns elapsed seconds since proxy engine started, or 0 if stopped.
+func GetConnectedUptimeSec() int64 {
+	engineMu.Lock()
+	defer engineMu.Unlock()
+	if !engineActive || connectedSince.IsZero() {
+		return 0
+	}
+	sec := int64(time.Since(connectedSince).Seconds())
+	if sec < 0 {
+		return 0
+	}
+	return sec
+}
 
 // SetProbeState records the latest connectivity probe state ("verified", "no_internet", "failed", or "untested").
 func SetProbeState(state string) {

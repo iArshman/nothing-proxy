@@ -2,17 +2,26 @@ package domain
 
 // Core runtime, netfilter, and storage constants shared across Nothing Proxy packages.
 const (
-	TproxyPort  = 12345
-	XrayGID     = 23333
-	FwMark      = "0x01000000" // Bit 24: TPROXY route-to-lo mark
-	FwMask      = "0x01000000"
-	BypassMark  = 0x02000000 // Bit 25: Direct WAN bypass mark for sub updater & latency tests
-	BypassHex   = "0x02000000"
-	RouteTable  = 100
-	RulePref    = 100
-	BlockQUIC   = true
-	DisableIPv6 = true
-	MaxLogBytes = 512 * 1024
+	TproxyPort     = 12345
+	ForceProxyPort = 12346
+	XrayGID        = 23333
+	FwMark         = "0x01000000" // Bit 24: TPROXY route-to-lo mark
+	FwMask         = "0x01000000"
+	BypassMark     = 0x02000000 // Bit 25: Direct WAN bypass mark for sub updater & latency tests
+	BypassHex      = "0x02000000"
+	ForceProxyMark = "0x04000000" // Bit 26: Force-Proxy per-app UID mark (bypasses geo/direct rules)
+	ForceProxyMask = "0x04000000"
+	RouteTable     = 100
+	RulePref       = 100
+	TunIface       = "tun0"
+	TunIPv4        = "198.18.0.1"
+	TunIPv6        = "fc00::1"
+	TunRouteTable  = 101
+	TunRulePref    = 101
+	BlockQUIC           = true
+	DisableIPv6         = true
+	MaxLogBytes         = 512 * 1024
+	DefaultPackagesFile = "/data/system/packages.list"
 )
 
 // BypassCIDRsV4 lists reserved, loopback, CGNAT, and RFC1918 subnets excluded from TPROXY/REDIRECT.

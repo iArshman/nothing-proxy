@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -230,7 +231,7 @@ func IsVirtualOrNonWANInterface(name string, hasRmnetData bool) bool {
 		return true
 	}
 	for _, prefix := range []string{
-		"dummy", "ifb", "sit", "ip6tnl", "tunl", "ip_vti", "ip6_vti",
+		"dummy", "ifb", "sit", "ip6tnl", "tunl", "tun", "ip_vti", "ip6_vti",
 		"gre", "erspan", "teql", "bond", "veth", "br-", "p2p", "r_rmnet",
 		"clat", "ap", "swlan", "softap", "wifi-aware",
 	} {
@@ -378,31 +379,86 @@ func (m *TrafficMonitor) ResetTrafficStats(procNetDevPath, procNetRoutePath stri
 	m.mu.Unlock()
 }
 
-// ListInstalledApps parses Android's packages.list file for user applications (UID >= 10000).
-func ListInstalledApps(packagesFile string) []domain.AndroidApp {
-	data, err := os.ReadFile(packagesFile)
-	if err != nil {
-		return []domain.AndroidApp{}
-	}
+// ParsePmPackagesOutput parses `pm list packages --user all -U` lines into AndroidApps with multi-user UIDs.
+func ParsePmPackagesOutput(raw string) []domain.AndroidApp {
 	seenUID := map[int]bool{}
 	var apps []domain.AndroidApp
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "package:") {
 			continue
 		}
-		uid, err := strconv.Atoi(fields[1])
-		if err != nil || uid < 10000 || seenUID[uid] {
+		rest := strings.TrimPrefix(line, "package:")
+		uidIdx := strings.LastIndex(rest, "uid:")
+		if uidIdx == -1 {
 			continue
 		}
-		seenUID[uid] = true
-		apps = append(apps, domain.AndroidApp{
-			Package: fields[0],
-			UID:     uid,
-		})
+		pkg := strings.TrimSpace(rest[:uidIdx])
+		uidPart := strings.TrimSpace(rest[uidIdx+4:])
+		if pkg == "" || uidPart == "" {
+			continue
+		}
+		for _, tok := range strings.Split(uidPart, ",") {
+			uid, err := strconv.Atoi(strings.TrimSpace(tok))
+			if err != nil || uid < 10000 || seenUID[uid] {
+				continue
+			}
+			seenUID[uid] = true
+			apps = append(apps, domain.AndroidApp{
+				Package: pkg,
+				UID:     uid,
+				UserID:  uid / 100000,
+			})
+		}
 	}
+	return apps
+}
+
+// ListInstalledApps parses Android's packages.list and (when available) `pm list packages --user all -U`
+// so Work Profile / Dual-App / Secondary User UIDs (uid >= 100000) are included alongside primary apps.
+func ListInstalledApps(packagesFile string) []domain.AndroidApp {
+	seenUID := map[int]bool{}
+	var apps []domain.AndroidApp
+
+	if data, err := os.ReadFile(packagesFile); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			uid, err := strconv.Atoi(fields[1])
+			if err != nil || uid < 10000 || seenUID[uid] {
+				continue
+			}
+			seenUID[uid] = true
+			apps = append(apps, domain.AndroidApp{
+				Package: fields[0],
+				UID:     uid,
+				UserID:  uid / 100000,
+			})
+		}
+	}
+
+	// Only query Android's pm binary when using the standard system packages.list path (skip in unit tests with temp files).
+	if packagesFile == domain.DefaultPackagesFile {
+		if out, err := exec.Command("pm", "list", "packages", "--user", "all", "-U").Output(); err == nil && len(out) > 0 {
+			for _, a := range ParsePmPackagesOutput(string(out)) {
+				if !seenUID[a.UID] {
+					seenUID[a.UID] = true
+					apps = append(apps, a)
+				}
+			}
+		}
+	}
+
 	sort.Slice(apps, func(i, j int) bool {
-		return apps[i].Package < apps[j].Package
+		if apps[i].Package != apps[j].Package {
+			return apps[i].Package < apps[j].Package
+		}
+		return apps[i].UID < apps[j].UID
 	})
+	if apps == nil {
+		return []domain.AndroidApp{}
+	}
 	return apps
 }

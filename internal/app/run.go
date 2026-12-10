@@ -225,12 +225,17 @@ func Run(args []string) {
 	defer os.Remove(RuntimeConfig)
 
 	useTproxy = DetectTproxy()
+	StartSSEBackgroundPush()
 	StartWebDashboard()
 	go WatchdogLoop()
 	go SubscriptionAutoUpdater()
+	go BackgroundAutoPingLoop()
 
-	if action == "boot-start" && !LoadState().IsAutoStart() {
+	initState := LoadState()
+	if action == "boot-start" && !initState.IsAutoStart() {
 		log.Printf("[nothing-proxy] start on boot is disabled; WebUI active at http://%s", WebListenAddr)
+	} else if initState.ProxyMode != "direct" && !HasValidActiveNode(initState) {
+		log.Printf("[nothing-proxy] no server configured yet; staying disconnected (WebUI active at http://%s)", WebListenAddr)
 	} else if err := StartProxyEngine(); err != nil {
 		log.Printf("[nothing-proxy] initial proxy start warning: %v (WebUI active at http://%s)", err, WebListenAddr)
 	}

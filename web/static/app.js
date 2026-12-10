@@ -17,7 +17,7 @@ var currentEditTab = "visual";
 var editingBaseOutbound = null;
 
 var nodeFilterGroup = "all";
-var nodeSortBy = "default";
+var nodeSortBy = "latency";
 var openNodeMenuId = "";
 var bulkMode = false;
 var bulkSelectedMap = {};
@@ -25,14 +25,27 @@ var confirmDeleteState = null;
 
 var pickerDraftMap = {};
 var pickerFilterKind = "all";
+var appPickerTarget = "split";
 var appModeOverride = "";
 var lastSplitMode = "bypass";
 var currentProxyMode = "rule";
 var currentIPv6Mode = "disable";
+var currentProxyStack = "tproxy";
+var currentTunAvailable = false;
+var currentAutoPingEnabled = true;
+var currentAutoPingMinutes = 5;
 var activePickerSheet = "";
+var errorSheetNodeId = "";
+var forceProxyUIDMap = {};
+var appLeakGuardEnabled = false;
 
 window.nothingProxyProbing = false;
 window.nothingProxyProbeState = "untested";
+window.nothingProxyUptimeSec = 0;
+window.nothingProxyUptimeSyncMs = Date.now();
+window.canStartProxyNow = function () {
+  return currentProxyMode === "direct" || (cachedNodes && cachedNodes.length > 0);
+};
 
 function req(method, url, body, cb) {
   var xhr = new XMLHttpRequest();
@@ -192,6 +205,7 @@ function showTab(name) {
   closePickerSheet();
   closePingSheet();
   closeConfirmDeleteNodes();
+  closeNodeErrorSheet();
   document.body.setAttribute("data-tab", name);
 
   var panelMap = {
@@ -633,6 +647,16 @@ function updatePref(payload, customSuccessMsg) {
         showMsg("Auto Vendor GMS Fix " + (payload.oneplus_fix ? "enabled." : "disabled."));
       } else if (typeof payload.network_reapply === "boolean") {
         showMsg("Net-switch rule reapply " + (payload.network_reapply ? "enabled." : "disabled."));
+      } else if (payload.proxy_stack) {
+        showMsg("Proxy stack switched to " + String(payload.proxy_stack).toUpperCase() + ".");
+      } else if (typeof payload.tun_mtu === "number") {
+        showMsg("TUN MTU updated to " + payload.tun_mtu + ".");
+      } else if (typeof payload.auto_ping_enabled === "boolean" || typeof payload.auto_ping_minutes === "number") {
+        showMsg(payload.auto_ping_enabled === false
+          ? "Background auto-ping turned off."
+          : ("Background auto-ping set to every " + (payload.auto_ping_minutes || currentAutoPingMinutes || 5) + " min."));
+      } else if (typeof payload.app_leak_guard === "boolean") {
+        showMsg("Bypassed-app leak guard " + (payload.app_leak_guard ? "enabled." : "disabled."));
       } else {
         showMsg("Settings updated.");
       }
@@ -684,6 +708,19 @@ function selectPickerSheetValue(kind, val) {
     setMode(val);
   } else if (kind === "ipv6") {
     setIPv6Mode(val);
+  } else if (kind === "stack") {
+    currentProxyStack = val;
+    updatePref({ proxy_stack: val });
+  } else if (kind === "autoping") {
+    var mins = parseInt(val, 10) || 0;
+    if (mins <= 0) {
+      currentAutoPingEnabled = false;
+      updatePref({ auto_ping_enabled: false });
+    } else {
+      currentAutoPingEnabled = true;
+      currentAutoPingMinutes = mins;
+      updatePref({ auto_ping_enabled: true, auto_ping_minutes: mins });
+    }
   }
 }
 
@@ -712,6 +749,25 @@ function renderPickerSheet() {
       { value: "disable", title: "Block", tag: "Leak safe", desc: "Drop all IPv6 traffic in ip6tables so apps cannot leak outside the IPv4 proxy tunnel." },
       { value: "bypass", title: "Bypass", tag: "Direct WAN", desc: "Allow native IPv6 connections to bypass the proxy and connect directly." },
       { value: "proxy", title: "Proxy", tag: "TPROXY v6", desc: "Route IPv6 packets into Xray TPROXY alongside IPv4 (requires IPv6-capable server)." }
+    ];
+  } else if (activePickerSheet === "stack") {
+    if (titleEl) titleEl.textContent = "Proxy stack";
+    if (subEl) subEl.textContent = "Choose packet interception architecture (Xray-core)";
+    activeVal = currentProxyStack || "tproxy";
+    opts = [
+      { value: "tproxy", title: "TPROXY / REDIRECT", tag: "Kernel", desc: "Zero-copy kernel netfilter gateway with automatic REDIRECT fallback on older Android kernels." },
+      { value: "tun", title: "TUN (hev-socks5-tunnel)", tag: currentTunAvailable ? "Ready" : "Missing binary", desc: "Virtual tun0 L3 interface bridged into Xray SOCKS5 — ideal when TPROXY is unavailable or restricted." }
+    ];
+  } else if (activePickerSheet === "autoping") {
+    if (titleEl) titleEl.textContent = "Background auto-ping";
+    if (subEl) subEl.textContent = "Automatically tests server latency in the background and keeps fastest on top";
+    activeVal = currentAutoPingEnabled ? String(currentAutoPingMinutes || 5) : "0";
+    opts = [
+      { value: "0", title: "Off", tag: "Manual", desc: "Only measure server latencies when you tap Ping manually." },
+      { value: "3", title: "Every 3 min", tag: "Fastest sync", desc: "Frequent latency refresh for rapidly changing networks." },
+      { value: "5", title: "Every 5 min", tag: "Recommended", desc: "Balanced background latency refresh with minimal battery impact." },
+      { value: "10", title: "Every 10 min", tag: "Battery saver", desc: "Periodic background check every 10 minutes." },
+      { value: "15", title: "Every 15 min", tag: "Low power", desc: "Light background latency check every 15 minutes." }
     ];
   }
 
@@ -828,6 +884,7 @@ function syncPortsUI() {
 function saveLocalProxySettings() {
   var socksPort = parseInt((document.getElementById("socksPortInput") || {}).value, 10) || 10808;
   var httpPort = parseInt((document.getElementById("httpPortInput") || {}).value, 10) || 10809;
+  var tunMtu = parseInt((document.getElementById("tunMtuInput") || {}).value, 10) || 8500;
   var lanOn = !!(document.getElementById("proxyLanChk") && document.getElementById("proxyLanChk").checked);
   var authOn = !!(document.getElementById("proxyAuthChk") && document.getElementById("proxyAuthChk").checked);
   var userVal = ((document.getElementById("proxyUserInput") || {}).value || "").trim() || "nothing";
@@ -835,17 +892,19 @@ function saveLocalProxySettings() {
 
   if (socksPort < 1024 || socksPort > 65535) socksPort = 10808;
   if (httpPort < 1024 || httpPort > 65535) httpPort = 10809;
+  if (tunMtu < 1280 || tunMtu > 9000) tunMtu = 8500;
 
   portsDirty = false;
-  showMsg("Updating local proxy listener ports...");
+  showMsg("Updating local proxy ports & TUN MTU...");
   updatePref({
     local_socks_port: socksPort,
     local_http_port: httpPort,
+    tun_mtu: tunMtu,
     local_proxy_lan: lanOn,
     local_proxy_auth: authOn,
     local_proxy_user: userVal,
     local_proxy_pass: passVal
-  }, "Local proxy listeners updated (:" + socksPort + " / :" + httpPort + ").");
+  }, "Ports & TUN MTU updated (:" + socksPort + " / :" + httpPort + " · MTU " + tunMtu + ").");
 }
 
 function saveProbeDefaults() {
@@ -876,7 +935,7 @@ function runGmsFix() {
   });
 }
 
-function runHeroProbe() {
+function runHeroProbe(silent) {
   if (window.nothingProxyProbing) return;
   window.nothingProxyProbing = true;
   var pBtn = document.getElementById("heroProbeBtn");
@@ -889,7 +948,7 @@ function runHeroProbe() {
     if (code !== 200) {
       window.nothingProxyProbeState = "failed";
       if (window.syncHeroBannerState) window.syncHeroBannerState();
-      showMsg("Probe failed: " + text);
+      if (!silent) showMsg("Probe failed: " + text);
       return;
     }
     var d = {};
@@ -899,17 +958,50 @@ function runHeroProbe() {
     updateDiagnosticsProbeCells(g, gh);
     if (g.status === "Proxy stopped" || (currentStatusData && !currentStatusData.running)) {
       window.nothingProxyProbeState = "untested";
-      showMsg("Tunnel is currently stopped.");
+      if (!silent) showMsg("Tunnel is currently stopped.");
     } else if (g.reachable || gh.reachable) {
       window.nothingProxyProbeState = "verified";
       var latTxt = g.reachable ? (g.latency_ms + " ms") : (gh.latency_ms + " ms");
-      showMsg("Tunnel verified (" + latTxt + ").");
+      if (!silent) showMsg("Tunnel verified (" + latTxt + ").");
     } else {
       window.nothingProxyProbeState = "failed";
       showMsg("Probe failed: tunnel unreachable.");
     }
     if (window.syncHeroBannerState) window.syncHeroBannerState();
     refreshStatus();
+  });
+}
+
+function runDiagnostics() {
+  var btn = document.getElementById("btnRunDiagnostics");
+  var listEl = document.getElementById("diagChecksList");
+  if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
+  if (listEl) listEl.innerHTML = '<div class="node-meta-mono">Running Xray config validation, Geo, TUN &amp; port checks...</div>';
+  req("GET", "/api/diagnostics", null, function (code, text) {
+    if (btn) { btn.disabled = false; btn.textContent = "Run Diagnostics"; }
+    if (code !== 200) {
+      if (listEl) listEl.innerHTML = '<div class="node-meta-mono">Diagnostics request failed: ' + esc(text) + '</div>';
+      showMsg("Diagnostics error: " + text);
+      return;
+    }
+    var rep = {};
+    try { rep = JSON.parse(text); } catch (e) { }
+    var checks = rep.checks || [];
+    if (!checks.length) {
+      if (listEl) listEl.innerHTML = '<div class="node-meta-mono">No diagnostic checks returned.</div>';
+      return;
+    }
+    var html = "";
+    for (var i = 0; i < checks.length; i++) {
+      var c = checks[i];
+      var st = (c.status === "error" || c.status === "warn") ? c.status : "ok";
+      html += '<div class="diag-row">' +
+        '<span class="diag-dot ' + st + '" aria-hidden="true"></span>' +
+        '<div class="diag-copy"><b>' + esc(c.label || c.id || "Check") + '</b><span>' + esc(c.detail || "") + '</span></div>' +
+      '</div>';
+    }
+    if (listEl) listEl.innerHTML = html;
+    showMsg(rep.ok ? "All pre-start diagnostics passed." : "Diagnostics found issues — review details above.");
   });
 }
 
@@ -1035,100 +1127,152 @@ function importClashRuleSet() {
   });
 }
 
-function refreshStatus() {
-  req("GET", "/api/status", null, function (code, text) {
-    if (code !== 200) { return; }
-    var d = JSON.parse(text);
-    currentStatusData = d;
+function applyTrafficData(tr) {
+  if (!tr) return;
+  var elNetIn = document.getElementById("statCardNetIn");
+  var elNetInTot = document.getElementById("statCardNetInTotal");
+  var elNetOut = document.getElementById("statCardNetOut");
+  var elNetOutTot = document.getElementById("statCardNetOutTotal");
+  var elNetIfs = document.getElementById("statCardNetIfs");
+  if (elNetIn) elNetIn.innerHTML = esc(tr.rx_speed_str || "0 B/s");
+  if (elNetInTot) elNetInTot.innerHTML = "Total: " + esc(tr.rx_total_str || "0 B");
+  if (elNetOut) elNetOut.innerHTML = esc(tr.tx_speed_str || "0 B/s");
+  if (elNetOutTot) elNetOutTot.innerHTML = "Total: " + esc(tr.tx_total_str || "0 B");
+  if (elNetIfs) {
+    var ifList = tr.interfaces || [];
+    elNetIfs.innerHTML = ifList.length ? esc(ifList.join(", ")) : (tr.available ? "Idle interface" : "Interface unavailable");
+  }
+}
 
-    window.nothingProxyProbeState = d.probe_state || (d.running ? "verified" : "untested");
-    var b = document.getElementById("statusBadge");
-    if (b) {
-      b.innerHTML = d.running ? "RUNNING" : "STOPPED";
+function updateActiveNodeCard(actNode, totalNodes, totalSubs) {
+  var elCardNode = document.getElementById("statCardActiveNode");
+  if (elCardNode) {
+    if (actNode) {
+      var lat = (actNode.latency_ms > 0) ? (actNode.latency_ms + " ms") : "--";
+      elCardNode.innerHTML = "<b>" + esc(actNode.name) + "</b> &bull; " +
+        esc(actNode.protocol.toUpperCase()) + " &bull; " + esc(actNode.address) + ":" + actNode.port +
+        " &bull; Latency: " + lat;
+    } else {
+      elCardNode.innerHTML = '<span class="text-warn">No proxy node currently active</span>';
     }
-    if (window.syncHeroBannerState) window.syncHeroBannerState();
-
-    var verEl = document.getElementById("modVerBadge");
-    if (verEl) verEl.innerHTML = esc(d.module_version || "v1.0.0");
-
-    var netShort = String(d.net_mode || "TPROXY").replace(/\s*\(.*?\)/, "");
-    var socksPortNum = d.local_socks_port || 10808;
-    var metaTags = [
-      "Xray " + esc(d.xray_version || "Unknown"),
-      esc(netShort),
-      "SOCKS :" + socksPortNum
-    ];
-    if (d.fragment_enabled) metaTags.push("Frag");
-    if (d.mux_enabled) metaTags.push("Mux");
-    var metaEl = document.getElementById("metaLine");
-    if (metaEl) {
-      metaEl.innerHTML = metaTags.join(" &middot; ");
-    }
-
-    var sysDot = document.getElementById("sysConnDot");
-    if (sysDot) {
-      sysDot.className = d.running ? "ns-conn-dot is-live" : "ns-conn-dot";
-    }
-
-    var batText = (typeof d.battery_pct === "number" && d.battery_pct >= 0) ? (d.battery_pct + "%") : "N/A";
-    var elBat = document.getElementById("statBattery");
-    if (elBat) elBat.innerHTML = batText;
-    var elCardBat = document.getElementById("statCardBattery");
-    if (elCardBat) elCardBat.innerHTML = batText;
-    var elCardBatSt = document.getElementById("statCardBatteryStatus");
-    if (elCardBatSt) elCardBatSt.innerHTML = esc(d.battery_status || "Standard");
-
-    var modCPU = (typeof d.module_cpu === "number") ? (d.module_cpu.toFixed(1) + "%") : "--";
-    var modRAM = d.module_ram_str || "--";
-    var elCardModCPU = document.getElementById("statCardModuleCPU");
-    if (elCardModCPU) elCardModCPU.innerHTML = "CPU " + modCPU;
-    var elCardModRAM = document.getElementById("statCardModuleRAM");
-    if (elCardModRAM) elCardModRAM.innerHTML = esc(modRAM) + " &middot; PID " + d.daemon_pid;
-
-    var xrayRunning = (d.xray_pid > 0);
-    var xrayCPU = xrayRunning ? ((typeof d.xray_cpu === "number") ? (d.xray_cpu.toFixed(1) + "%") : "--") : "Stopped";
-    var xrayRAM = xrayRunning ? (d.xray_ram_str || "--") : "0 B";
-    var elCardXrayCPU = document.getElementById("statCardXrayCPU");
-    if (elCardXrayCPU) elCardXrayCPU.innerHTML = xrayRunning ? ("CPU " + xrayCPU) : "Stopped";
-    var elCardXrayRAM = document.getElementById("statCardXrayRAM");
-    if (elCardXrayRAM) elCardXrayRAM.innerHTML = esc(xrayRAM) + (xrayRunning ? (" &middot; PID " + d.xray_pid) : "");
-
-    var elCardPIDs = document.getElementById("statCardPIDs");
-    if (elCardPIDs) elCardPIDs.innerHTML = "M:" + d.daemon_pid + " | X:" + (d.xray_pid || "--");
-    var elCardNet = document.getElementById("statCardNetMode");
-    if (elCardNet) elCardNet.innerHTML = esc(d.net_mode || "--");
-
-    var tr = d.traffic || {};
-    var elNetIn = document.getElementById("statCardNetIn");
-    var elNetInTot = document.getElementById("statCardNetInTotal");
-    var elNetOut = document.getElementById("statCardNetOut");
-    var elNetOutTot = document.getElementById("statCardNetOutTotal");
-    var elNetIfs = document.getElementById("statCardNetIfs");
-    if (elNetIn) elNetIn.innerHTML = esc(tr.rx_speed_str || "0 B/s");
-    if (elNetInTot) elNetInTot.innerHTML = "Total: " + esc(tr.rx_total_str || "0 B");
-    if (elNetOut) elNetOut.innerHTML = esc(tr.tx_speed_str || "0 B/s");
-    if (elNetOutTot) elNetOutTot.innerHTML = "Total: " + esc(tr.tx_total_str || "0 B");
-    if (elNetIfs) {
-      var ifList = tr.interfaces || [];
-      elNetIfs.innerHTML = ifList.length ? esc(ifList.join(", ")) : (tr.available ? "Idle interface" : "Interface unavailable");
-    }
-
-    var nds = d.nodes || [];
-    var actNode = null;
-    for (var ni = 0; ni < nds.length; ni++) {
-      if (nds[ni].id === d.active_node) { actNode = nds[ni]; break; }
-    }
-    var elCardNode = document.getElementById("statCardActiveNode");
-    if (elCardNode) {
-      if (actNode) {
-        var lat = (actNode.latency_ms > 0) ? (actNode.latency_ms + " ms") : "--";
-        elCardNode.innerHTML = "<b>" + esc(actNode.name) + "</b> &bull; " +
-          esc(actNode.protocol.toUpperCase()) + " &bull; " + esc(actNode.address) + ":" + actNode.port +
-          " &bull; Latency: " + lat;
-      } else {
-        elCardNode.innerHTML = '<span class="text-warn">No proxy node currently active</span>';
+  }
+  var hs = document.getElementById("heroNodeSub");
+  if (hs) {
+    if (actNode) {
+      var info = window.detectServerCountry ? window.detectServerCountry(actNode.name, actNode.address) : { name: "" };
+      var subParts = [];
+      if (info.name) subParts.push(info.name);
+      subParts.push(actNode.address + ":" + actNode.port);
+      subParts.push(String(actNode.protocol || "").toUpperCase());
+      if (typeof actNode.speed_mbps === "number" && actNode.speed_mbps > 0) {
+        subParts.push(actNode.speed_mbps.toFixed(1) + " Mbps");
       }
+      hs.textContent = subParts.join(" \u00b7 ");
+    } else {
+      hs.textContent = totalNodes + " server" + (totalNodes === 1 ? "" : "s") +
+        (totalSubs ? " \u00b7 " + totalSubs + " subscription" + (totalSubs > 1 ? "s" : "") : "");
     }
+  }
+}
+
+function applyStatusData(d) {
+  if (!d) return;
+  currentStatusData = d;
+
+  window.nothingProxyProbeState = d.probe_state || (d.running ? "verified" : "untested");
+  window.nothingProxyUptimeSec = d.running ? (Number(d.uptime_sec) || 0) : 0;
+  window.nothingProxyUptimeSyncMs = Date.now();
+
+  var b = document.getElementById("statusBadge");
+  if (b) {
+    b.innerHTML = d.running ? "RUNNING" : "STOPPED";
+  }
+  if (window.syncHeroBannerState) window.syncHeroBannerState();
+
+  var verEl = document.getElementById("modVerBadge");
+  if (verEl) verEl.innerHTML = esc(d.module_version || "v1.1.0");
+
+  var activeStack = String(d.active_stack || d.proxy_stack || "").toLowerCase();
+  var netShort = (activeStack === "tun")
+    ? "TUN"
+    : String(d.net_mode || "TPROXY").replace(/\s*\(.*?\)/, "");
+  var socksPortNum = d.local_socks_port || 10808;
+  var metaTags = [
+    "Xray " + esc(d.xray_version || "Unknown"),
+    esc(netShort)
+  ];
+  if (d.fragment_enabled) metaTags.push("Frag");
+  if (d.mux_enabled) metaTags.push("Mux");
+  var metaEl = document.getElementById("metaLine");
+  if (metaEl) {
+    metaEl.innerHTML = metaTags.join(" &middot; ");
+  }
+
+  var sysDot = document.getElementById("sysConnDot");
+  if (sysDot) {
+    sysDot.className = d.running ? "ns-conn-dot is-live" : "ns-conn-dot";
+  }
+
+  var batText = (typeof d.battery_pct === "number" && d.battery_pct >= 0) ? (d.battery_pct + "%") : "N/A";
+  var elBat = document.getElementById("statBattery");
+  if (elBat) elBat.innerHTML = batText;
+  var elCardBat = document.getElementById("statCardBattery");
+  if (elCardBat) elCardBat.innerHTML = batText;
+  var elCardBatSt = document.getElementById("statCardBatteryStatus");
+  if (elCardBatSt) elCardBatSt.innerHTML = esc(d.battery_status || "Standard");
+
+  var modCPU = (typeof d.module_cpu === "number") ? (d.module_cpu.toFixed(1) + "%") : "--";
+  var modRAM = d.module_ram_str || "--";
+  var elCardModCPU = document.getElementById("statCardModuleCPU");
+  if (elCardModCPU) elCardModCPU.innerHTML = "CPU " + modCPU;
+  var elCardModRAM = document.getElementById("statCardModuleRAM");
+  if (elCardModRAM) elCardModRAM.innerHTML = esc(modRAM) + " &middot; PID " + d.daemon_pid;
+
+  var xrayRunning = (d.xray_pid > 0);
+  var xrayCPU = xrayRunning ? ((typeof d.xray_cpu === "number") ? (d.xray_cpu.toFixed(1) + "%") : "--") : "Stopped";
+  var xrayRAM = xrayRunning ? (d.xray_ram_str || "--") : "0 B";
+  var elCardXrayCPU = document.getElementById("statCardXrayCPU");
+  if (elCardXrayCPU) elCardXrayCPU.innerHTML = xrayRunning ? ("CPU " + xrayCPU) : "Stopped";
+  var elCardXrayRAM = document.getElementById("statCardXrayRAM");
+  if (elCardXrayRAM) elCardXrayRAM.innerHTML = esc(xrayRAM) + (xrayRunning ? (" &middot; PID " + d.xray_pid) : "");
+
+  var elCardPIDs = document.getElementById("statCardPIDs");
+  if (elCardPIDs) elCardPIDs.innerHTML = "M:" + d.daemon_pid + " | X:" + (d.xray_pid || "--");
+  var elCardNet = document.getElementById("statCardNetMode");
+  if (elCardNet) elCardNet.innerHTML = esc(d.net_mode || "--");
+
+  applyTrafficData(d.traffic || {});
+
+  var nds = d.nodes || [];
+  var actNode = null;
+  for (var ni = 0; ni < nds.length; ni++) {
+    if (nds[ni].id === d.active_node) { actNode = nds[ni]; break; }
+  }
+  updateActiveNodeCard(actNode, nds.length, (d.subscriptions || []).length);
+
+  currentProxyStack = (d.proxy_stack === "tun") ? "tun" : "tproxy";
+  currentTunAvailable = !!d.tun_available;
+  var elStackVal = document.getElementById("settingsStackVal");
+  var elStackSub = document.getElementById("settingsStackSub");
+  if (elStackVal) elStackVal.textContent = (currentProxyStack === "tun") ? "TUN" : "TPROXY";
+  if (elStackSub) {
+    elStackSub.innerHTML = (currentProxyStack === "tun")
+      ? (currentTunAvailable
+        ? ('<span class="ns-st-on">TUN</span> &middot; hev-socks5-tunnel (MTU ' + (d.tun_mtu || 8500) + ')')
+        : '<span class="ns-st-guard">TUN selected</span> &middot; hev-socks5-tunnel binary missing')
+      : "Kernel TPROXY / REDIRECT transparent gateway";
+  }
+
+  currentAutoPingEnabled = (d.auto_ping_enabled !== false);
+  currentAutoPingMinutes = d.auto_ping_minutes || 5;
+  var elAutoPingVal = document.getElementById("settingsAutoPingVal");
+  var elAutoPingSub = document.getElementById("settingsAutoPingSub");
+  if (elAutoPingVal) elAutoPingVal.textContent = currentAutoPingEnabled ? (currentAutoPingMinutes + " min") : "Off";
+  if (elAutoPingSub) {
+    elAutoPingSub.innerHTML = currentAutoPingEnabled
+      ? "Continuously measures servers &amp; ranks fastest on top"
+      : '<span class="ns-st-off">Off</span> &middot; Manual latency tests only';
+  }
 
     // Tether-only gateway is inverted relative to localhost_proxy
     var localOn = (d.localhost_proxy !== false);
@@ -1320,6 +1464,7 @@ function refreshStatus() {
     if (!portsDirty || !portsInitialized) {
       if (document.getElementById("socksPortInput")) document.getElementById("socksPortInput").value = socksPortNum;
       if (document.getElementById("httpPortInput")) document.getElementById("httpPortInput").value = httpPortNum;
+      if (document.getElementById("tunMtuInput")) document.getElementById("tunMtuInput").value = d.tun_mtu || 8500;
       if (document.getElementById("proxyLanChk")) document.getElementById("proxyLanChk").checked = !!d.local_proxy_lan;
       if (document.getElementById("proxyAuthChk")) document.getElementById("proxyAuthChk").checked = !!d.local_proxy_auth;
       if (document.getElementById("proxyUserInput")) document.getElementById("proxyUserInput").value = d.local_proxy_user || "nothing";
@@ -1378,19 +1523,15 @@ function refreshStatus() {
     updateServerMoreCounts();
     renderNodeFilterStrip();
     renderNodes(cachedNodes, lastActiveNodeId);
+    updateActiveNodeCard(actNode, cachedNodes.length, cachedSubs.length);
+}
 
-    var hs = document.getElementById("heroNodeSub");
-    if (hs) {
-      if (actNode) {
-        var spdTxt = (typeof actNode.speed_mbps === "number" && actNode.speed_mbps > 0)
-          ? (" \u00b7 " + actNode.speed_mbps.toFixed(1) + " Mbps")
-          : "";
-        hs.textContent = actNode.protocol.toUpperCase() + " \u00b7 " + actNode.address + ":" + actNode.port + spdTxt;
-      } else {
-        hs.textContent = cachedNodes.length + " server" + (cachedNodes.length === 1 ? "" : "s") +
-          (cachedSubs.length ? " \u00b7 " + cachedSubs.length + " subscription" + (cachedSubs.length > 1 ? "s" : "") : "");
-      }
-    }
+function refreshStatus() {
+  req("GET", "/api/status", null, function (code, text) {
+    if (code !== 200) { return; }
+    try {
+      applyStatusData(JSON.parse(text));
+    } catch (e) { }
   });
 }
 
@@ -1900,12 +2041,116 @@ function toggleNodeMenu(id, ev) {
   renderNodes(cachedNodes, lastActiveNodeId);
 }
 
+var COUNTRY_META = {
+  US: { flag: "\uD83C\uDDFA\uD83C\uDDF8", name: "United States" },
+  DE: { flag: "\uD83C\uDDE9\uD83C\uDDEA", name: "Germany" },
+  NL: { flag: "\uD83C\uDDF3\uD83C\uDDF1", name: "Netherlands" },
+  GB: { flag: "\uD83C\uDDEC\uD83C\uDDE7", name: "United Kingdom" },
+  UK: { flag: "\uD83C\uDDEC\uD83C\uDDE7", name: "United Kingdom", iso: "GB" },
+  SG: { flag: "\uD83C\uDDF8\uD83C\uDDEC", name: "Singapore" },
+  JP: { flag: "\uD83C\uDDEF\uD83C\uDDF5", name: "Japan" },
+  FR: { flag: "\uD83C\uDDEB\uD83C\uDDF7", name: "France" },
+  CH: { flag: "\uD83C\uDDE8\uD83C\uDDED", name: "Switzerland" },
+  SE: { flag: "\uD83C\uDDF8\uD83C\uDDEA", name: "Sweden" },
+  FI: { flag: "\uD83C\uDDEB\uD83C\uDDEE", name: "Finland" },
+  TR: { flag: "\uD83C\uDDF9\uD83C\uDDF7", name: "Turkey" },
+  AE: { flag: "\uD83C\uDDE6\uD83C\uDDEA", name: "UAE" },
+  IR: { flag: "\uD83C\uDDEE\uD83C\uDDF7", name: "Iran" },
+  CA: { flag: "\uD83C\uDDE8\uD83C\uDDE6", name: "Canada" },
+  AU: { flag: "\uD83C\uDDE6\uD83C\uDDFA", name: "Australia" },
+  KR: { flag: "\uD83C\uDDF0\uD83C\uDDF7", name: "South Korea" },
+  HK: { flag: "\uD83C\uDDED\uD83C\uDDF0", name: "Hong Kong" },
+  TW: { flag: "\uD83C\uDDF9\uD83C\uDDFC", name: "Taiwan" },
+  IN: { flag: "\uD83C\uDDEE\uD83C\uDDF3", name: "India" },
+  PL: { flag: "\uD83C\uDDF5\uD83C\uDDF1", name: "Poland" },
+  AT: { flag: "\uD83C\uDDE6\uD83C\uDDF9", name: "Austria" },
+  IT: { flag: "\uD83C\uDDEE\uD83C\uDDF9", name: "Italy" },
+  ES: { flag: "\uD83C\uDDEA\uD83C\uDDF8", name: "Spain" },
+  RU: { flag: "\uD83C\uDDF7\uD83C\uDDFA", name: "Russia" },
+  PK: { flag: "\uD83C\uDDF5\uD83C\uDDF0", name: "Pakistan" },
+  BR: { flag: "\uD83C\uDDE7\uD83C\uDDF7", name: "Brazil" },
+  NO: { flag: "\uD83C\uDDF3\uD83C\uDDF4", name: "Norway" },
+  IE: { flag: "\uD83C\uDDEE\uD83C\uDDEA", name: "Ireland" },
+  RO: { flag: "\uD83C\uDDF7\uD83C\uDDF4", name: "Romania" },
+  CZ: { flag: "\uD83C\uDDE8\uD83C\uDDFF", name: "Czechia" },
+  UA: { flag: "\uD83C\uDDFA\uD83C\uDDE6", name: "Ukraine" }
+};
+
+var COUNTRY_KEYWORDS = [
+  [/\b(usa|united states|america|phoenix|dallas|new york|los angeles|san jose|seattle|miami|ashburn|chicago|atlanta|silicon|virginia|oregon|texas|california|ny|la|us\d*)\b/i, "US"],
+  [/\b(germany|frankfurt|berlin|munich|falkenstein|nuremberg|hetzner|de\d*)\b/i, "DE"],
+  [/\b(netherlands|holland|amsterdam|rotterdam|nl\d*)\b/i, "NL"],
+  [/\b(united kingdom|britain|england|london|manchester|uk\d*|gb\d*)\b/i, "GB"],
+  [/\b(singapore|sgp|sg\d*)\b/i, "SG"],
+  [/\b(japan|tokyo|osaka|jp\d*)\b/i, "JP"],
+  [/\b(france|paris|marseille|fr\d*)\b/i, "FR"],
+  [/\b(switzerland|zurich|geneva|ch\d*)\b/i, "CH"],
+  [/\b(sweden|stockholm|se\d*)\b/i, "SE"],
+  [/\b(finland|helsinki|fi\d*)\b/i, "FI"],
+  [/\b(turkey|turkiye|istanbul|ankara|tr\d*)\b/i, "TR"],
+  [/\b(uae|dubai|abu dhabi|emirates|ae\d*)\b/i, "AE"],
+  [/\b(iran|tehran|ir\d*)\b/i, "IR"],
+  [/\b(canada|toronto|montreal|vancouver|ca\d*)\b/i, "CA"],
+  [/\b(australia|sydney|melbourne|au\d*)\b/i, "AU"],
+  [/\b(korea|seoul|kr\d*)\b/i, "KR"],
+  [/\b(hong kong|hongkong|hk\d*)\b/i, "HK"],
+  [/\b(taiwan|taipei|tw\d*)\b/i, "TW"],
+  [/\b(india|mumbai|delhi|bangalore|in\d*)\b/i, "IN"],
+  [/\b(poland|warsaw|pl\d*)\b/i, "PL"],
+  [/\b(austria|vienna|at\d*)\b/i, "AT"],
+  [/\b(italy|milan|rome|it\d*)\b/i, "IT"],
+  [/\b(spain|madrid|barcelona|es\d*)\b/i, "ES"],
+  [/\b(russia|moscow|spb|ru\d*)\b/i, "RU"],
+  [/\b(pakistan|karachi|lahore|islamabad|pk\d*)\b/i, "PK"],
+  [/\b(brazil|sao paulo|br\d*)\b/i, "BR"],
+  [/\b(norway|oslo|no\d*)\b/i, "NO"],
+  [/\b(ireland|dublin|ie\d*)\b/i, "IE"],
+  [/\b(romania|bucharest|ro\d*)\b/i, "RO"],
+  [/\b(czech|prague|cz\d*)\b/i, "CZ"],
+  [/\b(ukraine|kyiv|ua\d*)\b/i, "UA"]
+];
+
+function detectServerCountry(name, address) {
+  var raw = String(name || "");
+  var combined = raw + " " + String(address || "");
+  // 1. Check Unicode Regional Indicator flag emoji pair (U+1F1E6..U+1F1FF)
+  for (var i = 0; i < raw.length - 3; i++) {
+    var hi1 = raw.charCodeAt(i), lo1 = raw.charCodeAt(i + 1);
+    var hi2 = raw.charCodeAt(i + 2), lo2 = raw.charCodeAt(i + 3);
+    if (hi1 === 0xD83C && lo1 >= 0xDDE6 && lo1 <= 0xDDFF && hi2 === 0xD83C && lo2 >= 0xDDE6 && lo2 <= 0xDDFF) {
+      var c1 = String.fromCharCode(65 + (lo1 - 0xDDE6));
+      var c2 = String.fromCharCode(65 + (lo2 - 0xDDE6));
+      var iso = c1 + c2;
+      var meta = COUNTRY_META[iso];
+      return {
+        flag: raw.substr(i, 4),
+        code: (meta && meta.iso) ? meta.iso : iso,
+        name: meta ? meta.name : iso
+      };
+    }
+  }
+  // 2. Match explicit 2-letter country code token
+  var m2 = /\b([A-Z]{2})\b/.exec(raw);
+  if (m2 && COUNTRY_META[m2[1]]) {
+    var cm = COUNTRY_META[m2[1]];
+    return { flag: cm.flag, code: cm.iso || m2[1], name: cm.name };
+  }
+  // 3. Match country/city keywords in name or hostname
+  for (var k = 0; k < COUNTRY_KEYWORDS.length; k++) {
+    if (COUNTRY_KEYWORDS[k][0].test(combined)) {
+      var cc = COUNTRY_KEYWORDS[k][1];
+      var km = COUNTRY_META[cc];
+      return { flag: km ? km.flag : "", code: cc, name: km ? km.name : cc };
+    }
+  }
+  // 4. Fallback code
+  var fallback = String(name || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "--";
+  return { flag: "", code: fallback, name: "" };
+}
+window.detectServerCountry = detectServerCountry;
+
 function nodeCountryCode(name, address) {
-  var m = /\b([A-Z]{2})\b/.exec(name || "");
-  if (m) return m[1];
-  var pref = String(address || "").split(".")[0].replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase();
-  if (pref.length === 2) return pref;
-  return String(name || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "--";
+  return detectServerCountry(name, address).code;
 }
 
 function getNodeTransportLabel(node) {
@@ -1917,6 +2162,41 @@ function getNodeTransportLabel(node) {
   if (sec && sec !== "none") parts.push(String(sec).toUpperCase());
   else if (net && net !== "tcp") parts.push(String(net).toUpperCase());
   return parts.join("+");
+}
+
+function openNodeErrorSheet(id) {
+  var node = null;
+  for (var i = 0; i < cachedNodes.length; i++) {
+    if (cachedNodes[i].id === id) { node = cachedNodes[i]; break; }
+  }
+  if (!node) return;
+  errorSheetNodeId = node.id;
+  var tEl = document.getElementById("nodeErrorTitle");
+  var sEl = document.getElementById("nodeErrorSub");
+  var dEl = document.getElementById("nodeErrorDetail");
+  if (tEl) tEl.textContent = node.name || "Connection Failed";
+  if (sEl) sEl.textContent = getNodeTransportLabel(node) + " \u00b7 " + (node.address || "") + ":" + (node.port || 0);
+  if (dEl) dEl.textContent = node.last_error || "Timeout or unreachable during last latency check. Tap Retest Now to probe again.";
+  var modal = document.getElementById("nodeErrorModal");
+  if (modal) modal.className = "modal-bg sheet-backdrop";
+}
+
+function closeNodeErrorSheet() {
+  errorSheetNodeId = "";
+  var modal = document.getElementById("nodeErrorModal");
+  if (modal) modal.className = "modal-bg sheet-backdrop hidden";
+}
+
+function retestErrorNode() {
+  var id = errorSheetNodeId;
+  closeNodeErrorSheet();
+  if (id) pingOne(id, "url");
+}
+
+function editErrorNode() {
+  var id = errorSheetNodeId;
+  closeNodeErrorSheet();
+  if (id) openEditNode(id);
 }
 
 function renderNodes(nodes, activeId) {
@@ -1934,7 +2214,12 @@ function renderNodes(nodes, activeId) {
   var nSigParts = [activeId || "", q, nodeFilterGroup, nodeSortBy, openNodeMenuId, bulkSig];
   for (var m = 0; m < (nodes || []).length; m++) {
     var nm = nodes[m];
-    nSigParts.push([nm.id, nm.name, nm.protocol, nm.address, nm.port, nm.latency_ms, nm.ping_kind || "", nm.speed_mbps || 0, nm.sub_id || "", nm.group || ""].join("|"));
+    nSigParts.push([
+      nm.id, nm.name, nm.protocol, nm.address, nm.port,
+      nm.latency_ms, nm.ping_kind || "", nm.speed_mbps || 0,
+      nm.sub_id || "", nm.group || "", nm.last_error || "",
+      nm.full_config ? "1" : "0"
+    ].join("|"));
   }
   var nSig = nSigParts.join(";;");
   if (nSig === lastNodesSig) return;
@@ -1952,13 +2237,13 @@ function renderNodes(nodes, activeId) {
       : ("NODES (" + filtered.length + ")");
   }
   if (actRight) {
-    var sortNames = { "default": "Default order", "latency": "Latency (Fastest)", "name": "Name (A\u2013Z)", "protocol": "Protocol" };
+    var sortNames = { "default": "Default order", "latency": "Fastest first", "name": "Name (A\u2013Z)", "protocol": "Protocol" };
     if (bulkMode) {
       actRight.innerHTML = '<button type="button" class="sort-reset-btn" onclick="toggleBulkMode(false)"><span>Done Selecting</span><span aria-hidden="true">&times;</span></button>';
     } else if (nodeSortBy !== "default") {
-      actRight.innerHTML = '<button type="button" class="sort-reset-btn" onclick="setNodeSort(\'default\')" title="Reset sort order"><span>Sorted: ' + esc(sortNames[nodeSortBy] || nodeSortBy) + '</span><span aria-hidden="true">&times;</span></button>';
+      actRight.innerHTML = '<button type="button" class="sort-reset-btn" onclick="setNodeSort(\'default\')" title="Reset sort order"><span>' + esc(sortNames[nodeSortBy] || nodeSortBy) + '</span><span aria-hidden="true">&times;</span></button>';
     } else {
-      actRight.innerHTML = 'Tap node to switch &middot; Tap ms for URL delay';
+      actRight.innerHTML = 'Tap node to switch &middot; Tap ms to test';
     }
   }
 
@@ -1976,20 +2261,25 @@ function renderNodes(nodes, activeId) {
     var n = filtered[i];
     var sel = (n.id === activeId);
     var isBulkChecked = !!bulkSelectedMap[n.id];
-    var cc = nodeCountryCode(n.name, n.address);
+    var cInfo = detectServerCountry(n.name, n.address);
     var transportLbl = getNodeTransportLabel(n);
-    var srcLbl = n.sub_id ? (subNameMap[n.sub_id] || "sub") : (n.group || "manual");
+    var srcLbl = n.sub_id ? (subNameMap[n.sub_id] || "") : (n.group || "");
     var menuOpen = (openNodeMenuId === n.id);
     var pKind = (n.ping_kind === "tcp") ? "tcp" : "url";
+    var hasErr = (n.latency_ms < 0) || !!n.last_error;
 
     var latCls = "ping-inline-btn lat-idle";
     var latInner = "-- ms";
+    var latClick = 'pingOne(\'' + escAttr(n.id) + '\', \'url\')';
+    var latTitle = pKind === "tcp" ? "TCP handshake ping (tap for URL delay)" : "Real URL delay test (tap to re-test)";
     if (n.latency_ms > 0) {
       latCls = "ping-inline-btn " + (n.latency_ms < 250 ? "lat-ok" : "lat-slow");
       latInner = n.latency_ms + ' ms<span class="ping-kind-sup">' + (pKind === "tcp" ? "T" : "U") + '</span>';
     } else if (n.latency_ms < 0) {
       latCls = "ping-inline-btn lat-err";
-      latInner = "Timeout";
+      latInner = "ERR";
+      latClick = 'openNodeErrorSheet(\'' + escAttr(n.id) + '\')';
+      latTitle = "Tap to inspect connection error details";
     }
 
     var spdHtml = (typeof n.speed_mbps === "number" && n.speed_mbps > 0)
@@ -2000,22 +2290,29 @@ function renderNodes(nodes, activeId) {
       ? ('<span class="picker-check' + (isBulkChecked ? ' checked' : '') + '" aria-hidden="true">' +
           (isBulkChecked ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : '') +
         '</span>')
-      : ('<div class="node-lead-dot" aria-hidden="true">' + esc(cc) + '</div>');
+      : ('<div class="node-lead-dot" aria-hidden="true">' +
+          (cInfo.flag ? ('<span class="node-flag">' + cInfo.flag + '</span><span class="node-cc-sub">' + esc(cInfo.code) + '</span>') : esc(cInfo.code)) +
+        '</div>');
 
     var rowClick = bulkMode
       ? ('toggleBulkSelectNode(\'' + escAttr(n.id) + '\')')
       : ('if(' + (!sel ? 'true' : 'false') + ')nodeAct(\'select\',\'' + escAttr(n.id) + '\')');
+
+    var addrLine = (cInfo.name ? (esc(cInfo.name) + ' &middot; ') : '') + esc(n.address || "") + ':' + (n.port || 0);
+    var srcSuffix = srcLbl ? (' &middot; ' + esc(srcLbl)) : '';
 
     html += '<div class="ns-node-row clickable' + (bulkMode ? (isBulkChecked ? ' selected' : '') : (sel ? ' selected' : '')) + '" onclick="' + rowClick + '">' +
       leadHtml +
       '<div class="node-info">' +
         '<div class="node-head"><b>' + esc(n.name) + '</b>' +
         (sel ? '<span class="node-status-tag"><span class="node-status-dot"></span>Active</span>' : '') +
+        (n.full_config ? '<span class="node-badge-json" title="Provider full Xray JSON profile">JSON</span>' : '') +
         '</div>' +
-        '<div class="node-meta-line"><span class="node-proto-lbl">' + esc(transportLbl) + '</span><span> &middot; ' + esc(srcLbl) + ' &middot; ' + esc(n.address) + ':' + n.port + '</span>' + spdHtml + '</div>' +
+        '<div class="node-country-line">' + addrLine + '</div>' +
+        '<div class="node-meta-line"><span class="node-proto-lbl">' + esc(transportLbl) + '</span><span>' + srcSuffix + '</span>' + spdHtml + '</div>' +
       '</div>' +
       '<div class="node-right-actions" onclick="event.stopPropagation()">' +
-        '<button type="button" class="' + latCls + '" title="' + (pKind === "tcp" ? "TCP handshake ping (tap for URL delay)" : "Real URL delay test (tap to re-test)") + '" onclick="pingOne(\'' + escAttr(n.id) + '\', \'url\')">' + latInner + '</button>' +
+        '<button type="button" class="' + latCls + '" title="' + escAttr(latTitle) + '" onclick="' + latClick + '">' + latInner + '</button>' +
         (!bulkMode ? (
           '<div class="menu-anchor">' +
             '<button type="button" class="node-more-btn" aria-label="Options" onclick="toggleNodeMenu(\'' + escAttr(n.id) + '\', event)">' +
@@ -2027,6 +2324,7 @@ function renderNodes(nodes, activeId) {
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); pingOne(\'' + escAttr(n.id) + '\', \'url\')">URL Delay Ping</button>' +
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); pingOne(\'' + escAttr(n.id) + '\', \'tcp\')">TCP Handshake Ping</button>' +
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); speedTestOne(\'' + escAttr(n.id) + '\')">Speed Test</button>' +
+                (hasErr ? '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); openNodeErrorSheet(\'' + escAttr(n.id) + '\')">View Error Details</button>' : '') +
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); copyNodeShareUri(\'' + escAttr(n.id) + '\')">Copy Share URI</button>' +
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); openEditNode(\'' + escAttr(n.id) + '\')">Edit</button>' +
                 '<div class="n-popover-sep"></div>' +
@@ -2401,7 +2699,13 @@ function importURI() {
       try { res = JSON.parse(text); } catch (e) { }
       document.getElementById("uriInput").value = "";
       closeNodePanels();
-      showMsg((res && res.imported > 1) ? ("Imported " + res.imported + " nodes (first activated).") : "Node imported and activated.");
+      if (res && res.routing_imported) {
+        showMsg("Imported Happ routing rules (" + (res.name || "profile") + ").");
+      } else if (res && res.sub_imported) {
+        showMsg("Imported " + (res.imported || 0) + " servers from encrypted subscription.");
+      } else {
+        showMsg((res && res.imported > 1) ? ("Imported " + res.imported + " nodes (first activated).") : "Node imported and activated.");
+      }
       refreshStatus();
     } else {
       var err = {};
@@ -2449,7 +2753,32 @@ var APP_NAME_CACHE = {
   "com.android.vending": "Google Play Store"
 };
 
-function formatAppLabel(pkg) {
+var KSU_LABEL_CACHE = {};
+
+function hasKsuWebUI() {
+  return !!(window.ksu || window.$packageManager);
+}
+
+function getKsuAppLabel(pkg) {
+  if (KSU_LABEL_CACHE.hasOwnProperty(pkg)) return KSU_LABEL_CACHE[pkg];
+  var label = "";
+  try {
+    if (window.$packageManager && typeof window.$packageManager.getApplicationLabel === "function") {
+      label = String(window.$packageManager.getApplicationLabel(pkg) || "").trim();
+    } else if (window.ksu && typeof window.ksu.getPackagesInfo === "function") {
+      var raw = window.ksu.getPackagesInfo(JSON.stringify([pkg]));
+      var arr = JSON.parse(raw || "[]");
+      if (arr && arr[0] && arr[0].appLabel) label = String(arr[0].appLabel).trim();
+    }
+  } catch (e) { }
+  KSU_LABEL_CACHE[pkg] = label;
+  return label;
+}
+
+function formatAppLabel(pkg, backendLabel) {
+  if (backendLabel && String(backendLabel).trim()) return String(backendLabel).trim();
+  var ksuLbl = getKsuAppLabel(pkg);
+  if (ksuLbl && ksuLbl !== pkg) return ksuLbl;
   if (APP_NAME_CACHE[pkg]) return APP_NAME_CACHE[pkg];
   var parts = String(pkg || "").split(".");
   var last = parts[parts.length - 1] || "";
@@ -2458,6 +2787,25 @@ function formatAppLabel(pkg) {
   }
   if (!last) return pkg;
   return last.charAt(0).toUpperCase() + last.slice(1).replace(/([A-Z])/g, " $1").trim();
+}
+
+function buildAppIconHtml(pkg) {
+  var vis = getAppVisual(pkg);
+  var svg = getAppGlyphSvg(pkg);
+  if (hasKsuWebUI()) {
+    return '<div class="app-squircle" style="background-color:' + vis.bg + ';border-color:' + vis.border + ';color:' + vis.fg + '" aria-hidden="true">' +
+      '<img class="app-real-icon" src="ksu://icon/' + encodeURIComponent(pkg) + '" alt="" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'inline-flex\'">' +
+      '<span style="display:none;align-items:center;justify-content:center">' + svg + '</span>' +
+    '</div>';
+  }
+  return '<div class="app-squircle" style="background-color:' + vis.bg + ';border-color:' + vis.border + ';color:' + vis.fg + '" aria-hidden="true">' + svg + '</div>';
+}
+
+function buildUserProfileBadge(app) {
+  var uidUser = Number(app && app.user_id) || 0;
+  if (uidUser <= 0) return "";
+  var lbl = (uidUser === 10 || uidUser === 11 || uidUser === 12) ? "Work" : ("User " + uidUser);
+  return '<span class="app-user-badge">' + esc(lbl) + '</span>';
 }
 
 function getAppVisual(pkg) {
@@ -2572,6 +2920,93 @@ function setAppMode(mode, persist) {
   }
 }
 
+function syncAppLeakGuardUI() {
+  var chk = document.getElementById("appLeakGuardChk");
+  var ico = document.getElementById("appLeakGuardIco");
+  var sub = document.getElementById("appLeakGuardSub");
+  if (chk) chk.checked = !!appLeakGuardEnabled;
+  if (ico) ico.className = appLeakGuardEnabled ? "ns-ico ns-ico-guard" : "ns-ico";
+  if (sub) {
+    sub.innerHTML = appLeakGuardEnabled
+      ? '<span class="ns-st-guard">On</span> &middot; Blocks bypassed apps from reaching local proxy ports'
+      : '<span class="ns-st-off">Off</span> &middot; Block bypassed apps from reaching local proxy ports';
+  }
+}
+
+function toggleAppLeakGuard(checked) {
+  appLeakGuardEnabled = !!checked;
+  syncAppLeakGuardUI();
+  var mode = (document.getElementById("appModeSel") || {}).value || "whole";
+  req("POST", "/api/apps", {
+    app_filter_mode: mode,
+    selected_uids: currentSelectedUIDArray(selectedUIDMap),
+    force_proxy_uids: currentSelectedUIDArray(forceProxyUIDMap),
+    app_leak_guard: appLeakGuardEnabled
+  }, function (code) {
+    if (code === 200) {
+      showMsg("Bypassed-app leak guard " + (appLeakGuardEnabled ? "enabled." : "disabled."));
+    } else {
+      showMsg("Error updating leak guard.");
+    }
+  });
+}
+
+function renderForceProxyApps() {
+  var list = [];
+  for (var i = 0; i < cachedApps.length; i++) {
+    if (forceProxyUIDMap[cachedApps[i].uid]) list.push(cachedApps[i]);
+  }
+  var lbl = document.getElementById("forceProxyLabel");
+  if (lbl) lbl.textContent = "FORCE-PROXY APPS (" + list.length + ")";
+  var emptyBox = document.getElementById("forceProxyEmpty");
+  var box = document.getElementById("forceProxyList");
+  if (!emptyBox || !box) return;
+  if (!list.length) {
+    emptyBox.className = "notice-bar";
+    box.className = "ns-app-list hidden";
+    box.innerHTML = "";
+    return;
+  }
+  emptyBox.className = "notice-bar hidden";
+  box.className = "ns-app-list";
+  var html = "";
+  for (var j = 0; j < list.length; j++) {
+    var app = list[j];
+    var label = formatAppLabel(app.package, app.label);
+    html += '<div class="ns-app-row">' +
+      buildAppIconHtml(app.package) +
+      '<div class="app-info-col">' +
+        '<div class="app-name-row"><b>' + esc(label) + '</b>' + buildUserProfileBadge(app) + '</div>' +
+        '<div class="app-pkg">' + esc(app.package) + ' &middot; UID ' + app.uid + '</div>' +
+      '</div>' +
+      '<div class="app-row-end">' +
+        '<span class="app-route-state is-force"><span class="app-route-dot" aria-hidden="true"></span>Force Proxy</span>' +
+        '<button type="button" class="app-remove-btn" aria-label="Remove ' + escAttr(label) + '" title="Remove" onclick="removeForceProxyApp(' + app.uid + ')">' +
+          '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>' +
+        '</button>' +
+      '</div>' +
+    '</div>';
+  }
+  box.innerHTML = html;
+}
+
+function removeForceProxyApp(uid) {
+  delete forceProxyUIDMap[uid];
+  renderForceProxyApps();
+  var mode = (document.getElementById("appModeSel") || {}).value || "whole";
+  var forceUids = currentSelectedUIDArray(forceProxyUIDMap);
+  req("POST", "/api/apps", {
+    app_filter_mode: mode,
+    selected_uids: currentSelectedUIDArray(selectedUIDMap),
+    force_proxy_uids: forceUids,
+    app_leak_guard: appLeakGuardEnabled
+  }, function (code) {
+    if (code === 200) {
+      showMsg("Force-proxy app removed (" + forceUids.length + " active).");
+    }
+  });
+}
+
 function loadApps() {
   req("GET", "/api/apps", null, function (code, text) {
     if (code !== 200) { return; }
@@ -2581,11 +3016,19 @@ function loadApps() {
     var uids = d.selected_uids || [];
     for (var i = 0; i < uids.length; i++) { selectedUIDMap[uids[i]] = true; }
 
+    forceProxyUIDMap = {};
+    var fUids = d.force_proxy_uids || [];
+    for (var j = 0; j < fUids.length; j++) { forceProxyUIDMap[fUids[j]] = true; }
+
+    appLeakGuardEnabled = !!d.app_leak_guard;
+    syncAppLeakGuardUI();
+
     var resolvedMode = d.app_filter_mode || "whole";
     if (resolvedMode === "bypass" && uids.length === 0) {
       resolvedMode = appModeOverride || "whole";
     }
     setAppMode(resolvedMode, false);
+    renderForceProxyApps();
   });
 }
 
@@ -2636,12 +3079,11 @@ function renderApps() {
   var isProxy = (mode === "proxy");
   for (var j = 0; j < enabled.length; j++) {
     var app = enabled[j];
-    var label = formatAppLabel(app.package);
-    var vis = getAppVisual(app.package);
+    var label = formatAppLabel(app.package, app.label);
     html += '<div class="ns-app-row">' +
-      '<div class="app-squircle" style="background-color:' + vis.bg + ';border-color:' + vis.border + ';color:' + vis.fg + '" aria-hidden="true">' + getAppGlyphSvg(app.package) + '</div>' +
+      buildAppIconHtml(app.package) +
       '<div class="app-info-col">' +
-        '<div class="app-name-row"><b>' + esc(label) + '</b></div>' +
+        '<div class="app-name-row"><b>' + esc(label) + '</b>' + buildUserProfileBadge(app) + '</div>' +
         '<div class="app-pkg">' + esc(app.package) + ' &middot; UID ' + app.uid + '</div>' +
       '</div>' +
       '<div class="app-row-end">' +
@@ -2659,26 +3101,37 @@ function removeEnabledApp(uid) {
   delete selectedUIDMap[uid];
   renderApps();
   var mode = (document.getElementById("appModeSel") || {}).value || "bypass";
-  var uids = currentSelectedUIDArray();
-  req("POST", "/api/apps", { app_filter_mode: (mode === "proxy" ? "proxy" : "bypass"), selected_uids: uids }, function (code) {
+  var uids = currentSelectedUIDArray(selectedUIDMap);
+  req("POST", "/api/apps", {
+    app_filter_mode: (mode === "proxy" ? "proxy" : "bypass"),
+    selected_uids: uids,
+    force_proxy_uids: currentSelectedUIDArray(forceProxyUIDMap),
+    app_leak_guard: appLeakGuardEnabled
+  }, function (code) {
     if (code === 200) {
       showMsg("App removed (" + uids.length + " active).");
     }
   });
 }
 
-function openAppPicker() {
+function openAppPicker(target) {
+  appPickerTarget = (target === "force") ? "force" : "split";
+  var srcMap = (appPickerTarget === "force") ? forceProxyUIDMap : selectedUIDMap;
   pickerDraftMap = {};
-  for (var k in selectedUIDMap) {
-    if (selectedUIDMap.hasOwnProperty(k) && selectedUIDMap[k]) {
+  for (var k in srcMap) {
+    if (srcMap.hasOwnProperty(k) && srcMap[k]) {
       pickerDraftMap[k] = true;
     }
+  }
+  var modal = document.getElementById("appPickerModal");
+  if (modal) {
+    var h2 = modal.querySelector(".picker-head-copy h2");
+    if (h2) h2.textContent = (appPickerTarget === "force") ? "Force-Proxy Apps" : "Select Apps";
   }
   pickerFilterKind = "all";
   var pSearch = document.getElementById("pickerSearch");
   if (pSearch) pSearch.value = "";
   setPickerFilter("all");
-  var modal = document.getElementById("appPickerModal");
   if (modal) modal.className = "modal-bg sheet-backdrop";
   if (pSearch) pSearch.focus();
 }
@@ -2714,7 +3167,7 @@ function selectAllPickerDraft() {
   var q = qEl ? qEl.value.toLowerCase().trim() : "";
   for (var i = 0; i < cachedApps.length; i++) {
     var a = cachedApps[i];
-    var lbl = formatAppLabel(a.package).toLowerCase();
+    var lbl = formatAppLabel(a.package, a.label).toLowerCase();
     if (q && a.package.toLowerCase().indexOf(q) === -1 && lbl.indexOf(q) === -1) continue;
     pickerDraftMap[a.uid] = true;
   }
@@ -2734,7 +3187,9 @@ function renderPickerApps() {
 
   var draftCount = currentSelectedUIDArray(pickerDraftMap).length;
   var mode = (document.getElementById("appModeSel") || {}).value || "bypass";
-  var modeText = (mode === "proxy") ? "Proxy Only" : "Skip Proxy";
+  var modeText = (appPickerTarget === "force")
+    ? "Force-Proxy (Override Bypass)"
+    : ((mode === "proxy") ? "Proxy Only" : "Skip Proxy");
 
   var subEl = document.getElementById("pickerSubtitle");
   if (subEl) subEl.textContent = draftCount + " of " + cachedApps.length + " selected \u00b7 " + modeText;
@@ -2756,7 +3211,7 @@ function renderPickerApps() {
     var isSel = !!pickerDraftMap[a.uid];
     if (pickerFilterKind === "selected" && !isSel) continue;
     if (q) {
-      var lbl = formatAppLabel(a.package).toLowerCase();
+      var lbl = formatAppLabel(a.package, a.label).toLowerCase();
       if (lbl.indexOf(q) === -1 && a.package.toLowerCase().indexOf(q) === -1 && String(a.uid).indexOf(q) === -1) continue;
     }
     filtered.push(a);
@@ -2771,12 +3226,11 @@ function renderPickerApps() {
   for (var j = 0; j < filtered.length; j++) {
     var app = filtered[j];
     var sel = !!pickerDraftMap[app.uid];
-    var label = formatAppLabel(app.package);
-    var vis = getAppVisual(app.package);
+    var label = formatAppLabel(app.package, app.label);
     html += '<div role="button" tabindex="0" class="ns-app-row clickable' + (sel ? ' is-selected' : '') + '" onclick="togglePickerDraftUID(' + app.uid + ')">' +
-      '<div class="app-squircle" style="background-color:' + vis.bg + ';border-color:' + vis.border + ';color:' + vis.fg + '" aria-hidden="true">' + getAppGlyphSvg(app.package) + '</div>' +
+      buildAppIconHtml(app.package) +
       '<div class="app-info-col">' +
-        '<div class="app-name-row"><b>' + esc(label) + '</b></div>' +
+        '<div class="app-name-row"><b>' + esc(label) + '</b>' + buildUserProfileBadge(app) + '</div>' +
         '<div class="app-pkg">' + esc(app.package) + ' &middot; UID ' + app.uid + '</div>' +
       '</div>' +
       '<span class="picker-check' + (sel ? ' checked' : '') + '" aria-hidden="true">' +
@@ -2788,20 +3242,48 @@ function renderPickerApps() {
 }
 
 function saveAppPicker() {
-  selectedUIDMap = {};
+  var targetMap = {};
   for (var k in pickerDraftMap) {
     if (pickerDraftMap.hasOwnProperty(k) && pickerDraftMap[k]) {
-      selectedUIDMap[k] = true;
+      targetMap[k] = true;
     }
   }
+  if (appPickerTarget === "force") {
+    forceProxyUIDMap = targetMap;
+    closeAppPicker();
+    renderForceProxyApps();
+    var modeNow = (document.getElementById("appModeSel") || {}).value || "whole";
+    var fUids = currentSelectedUIDArray(forceProxyUIDMap);
+    showMsg("Applying force-proxy rules (" + fUids.length + " apps)...");
+    req("POST", "/api/apps", {
+      app_filter_mode: modeNow,
+      selected_uids: currentSelectedUIDArray(selectedUIDMap),
+      force_proxy_uids: fUids,
+      app_leak_guard: appLeakGuardEnabled
+    }, function (code) {
+      if (code === 200) {
+        showMsg("Force-proxy list updated (" + fUids.length + " apps).");
+      } else {
+        showMsg("Error applying force-proxy rules.");
+      }
+    });
+    return;
+  }
+
+  selectedUIDMap = targetMap;
   closeAppPicker();
   renderApps();
 
-  var uids = currentSelectedUIDArray();
+  var uids = currentSelectedUIDArray(selectedUIDMap);
   var mode = (document.getElementById("appModeSel") || {}).value || "bypass";
   var apiMode = (mode === "proxy") ? "proxy" : "bypass";
   showMsg("Applying per-app iptables UID rules (" + uids.length + " apps)...");
-  req("POST", "/api/apps", { app_filter_mode: apiMode, selected_uids: uids }, function (code) {
+  req("POST", "/api/apps", {
+    app_filter_mode: apiMode,
+    selected_uids: uids,
+    force_proxy_uids: currentSelectedUIDArray(forceProxyUIDMap),
+    app_leak_guard: appLeakGuardEnabled
+  }, function (code) {
     if (code === 200) {
       showMsg("App split updated (" + uids.length + " apps \u00b7 " + (mode === "proxy" ? "Proxy Only" : "Skip Proxy") + ").");
     } else {
@@ -3730,15 +4212,98 @@ function renderClients() {
   listEl.innerHTML = html;
 }
 
+var sseSource = null;
+var sseConnected = false;
+var sseRetryMs = 2000;
+var sseReconnectTimer = null;
+
+function connectSSE() {
+  if (typeof EventSource === "undefined") return;
+  if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
+  if (sseSource) {
+    try { sseSource.close(); } catch (e) { }
+    sseSource = null;
+  }
+  try {
+    sseSource = new EventSource("/api/events");
+  } catch (e) {
+    return;
+  }
+  sseSource.onopen = function () {
+    sseConnected = true;
+    sseRetryMs = 2000;
+    schedulePoll();
+  };
+  sseSource.addEventListener("status", function (ev) {
+    try {
+      applyStatusData(JSON.parse(ev.data));
+    } catch (e) { }
+  });
+  sseSource.addEventListener("traffic", function (ev) {
+    try {
+      var tr = JSON.parse(ev.data);
+      if (currentStatusData) currentStatusData.traffic = tr;
+      applyTrafficData(tr);
+    } catch (e) { }
+  });
+  sseSource.addEventListener("nodes", function (ev) {
+    try {
+      var payload = JSON.parse(ev.data);
+      if (payload && Array.isArray(payload.nodes)) {
+        cachedNodes = payload.nodes;
+        if (typeof payload.active_node === "string") lastActiveNodeId = payload.active_node;
+        pruneBulkSelection();
+        updateServerMoreCounts();
+        renderNodeFilterStrip();
+        renderNodes(cachedNodes, lastActiveNodeId);
+        var act = null;
+        for (var i = 0; i < cachedNodes.length; i++) {
+          if (cachedNodes[i].id === lastActiveNodeId) { act = cachedNodes[i]; break; }
+        }
+        updateActiveNodeCard(act, cachedNodes.length, cachedSubs.length);
+      }
+    } catch (e) { }
+  });
+  sseSource.addEventListener("log", function (ev) {
+    var curTab = document.body.getAttribute("data-tab") || "status";
+    if (curTab !== "logs") return;
+    var box = document.getElementById("logBox");
+    if (!box) return;
+    var line = "";
+    try {
+      var p = JSON.parse(ev.data);
+      line = (p && typeof p.line === "string") ? p.line : String(ev.data || "");
+    } catch (e) {
+      line = String(ev.data || "");
+    }
+    if (!line) return;
+    if (box.textContent === "(No log lines recorded yet)") box.textContent = "";
+    var nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 60;
+    box.appendChild(document.createTextNode((box.textContent ? "\n" : "") + line));
+    if (nearBottom) box.scrollTop = box.scrollHeight;
+  });
+  sseSource.onerror = function () {
+    sseConnected = false;
+    try { sseSource.close(); } catch (e) { }
+    sseSource = null;
+    schedulePoll();
+    if (!document.hidden) {
+      var delay = sseRetryMs;
+      sseRetryMs = Math.min(10000, Math.round(sseRetryMs * 1.6));
+      sseReconnectTimer = setTimeout(connectSSE, delay);
+    }
+  };
+}
+
 var pollTimer = null;
 function schedulePoll() {
   if (pollTimer) clearTimeout(pollTimer);
   var curTab = document.body.getAttribute("data-tab") || "status";
   var liveFast = (curTab === "status" || curTab === "sys" || curTab === "clients");
-  var delay = document.hidden ? 30000 : (liveFast ? 2000 : 4000);
+  var delay = document.hidden ? 30000 : (sseConnected ? 12000 : (liveFast ? 2000 : 4000));
   pollTimer = setTimeout(function () {
     refreshStatus();
-    if (curTab === "logs") { loadLogs(); }
+    if (curTab === "logs" && !sseConnected) { loadLogs(); }
     if (curTab === "clients") { loadClients(); }
     schedulePoll();
   }, delay);
@@ -3750,6 +4315,7 @@ document.addEventListener("visibilitychange", function () {
     refreshStatus();
     if (curTab === "logs") { loadLogs(); }
     if (curTab === "clients") { loadClients(); }
+    if (!sseConnected) connectSSE();
   }
   schedulePoll();
 });
@@ -3760,10 +4326,12 @@ window.addEventListener("keydown", function (e) {
     closeAppPicker();
     closePingSheet();
     closeConfirmDeleteNodes();
+    closeNodeErrorSheet();
     closePickerSheet();
     closeHeaderPopovers();
   }
 });
 
 refreshStatus();
+connectSSE();
 schedulePoll();

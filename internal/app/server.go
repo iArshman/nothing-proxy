@@ -122,15 +122,20 @@ func BuildWebMux() *http.ServeMux {
 	mux.HandleFunc("/api/config", handleConfig)
 	mux.HandleFunc("/api/config/reset", handleConfigReset)
 	mux.HandleFunc("/api/logs", handleLogs)
+	mux.HandleFunc("/api/events", handleEvents)
+	mux.HandleFunc("/api/diagnostics", handleDiagnostics)
 
 	return mux
 }
 
-func handleStatus(w http.ResponseWriter, r *http.Request) {
+func buildStatusPayload() map[string]interface{} {
 	active, tproxy := IsEngineActive()
 	st := LoadState()
+	curStack := GetActiveStack()
 	netMode := "REDIRECT (nat)"
-	if tproxy {
+	if curStack == "tun" {
+		netMode = "TUN (" + domain.TunIface + ")"
+	} else if curStack == "tproxy" || (curStack == "" && tproxy) {
 		netMode = "TPROXY (mangle)"
 	}
 
@@ -149,11 +154,17 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		xrayRAMBytes, xrayRAMStr = sys.GetProcessRAM(currentXrayPID)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	return map[string]interface{}{
 		"running":               active,
+		"uptime_sec":            GetConnectedUptimeSec(),
 		"probe_state":           GetProbeState(),
 		"daemon_pid":            daemonPID,
 		"net_mode":              netMode,
+		"proxy_stack":           st.EffectiveProxyStack(),
+		"active_stack":          curStack,
+		"tun_mtu":               st.EffectiveTunMTU(),
+		"tun_available":         IsHevTunAvailable(),
+		"has_active_server":     HasValidActiveNode(st),
 		"proxy_mode":            st.ProxyMode,
 		"active_node":           st.ActiveNode,
 		"sub_url":               st.SubURL,
@@ -163,6 +174,10 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		"subscriptions":         st.Subscriptions,
 		"app_filter_mode":       st.AppFilterMode,
 		"selected_uids":         st.SelectedUIDs,
+		"force_proxy_uids":      st.ForceProxyUIDs,
+		"app_leak_guard":        st.IsAppLeakGuard(),
+		"auto_ping_enabled":     st.IsAutoPingEnabled(),
+		"auto_ping_minutes":     st.EffectiveAutoPingMinutes(),
 		"localhost_proxy":       st.LocalhostProxy,
 		"allow_insecure_vless":  st.AllowInsecureVless,
 		"vless_insecure_needed": protocol.ActiveNodeNeedsVlessSecurityBypass(st),
@@ -206,7 +221,11 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 		"xray_ram":              xrayRAMBytes,
 		"xray_ram_str":          xrayRAMStr,
 		"traffic":               traffic,
-	})
+	}
+}
+
+func handleStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, buildStatusPayload())
 }
 
 func handleTraffic(w http.ResponseWriter, r *http.Request) {
@@ -298,7 +317,7 @@ func handleLocalhostProxy(w http.ResponseWriter, r *http.Request) {
 	st.LocalhostProxy = req.LocalhostProxy
 	_ = SaveState(st)
 	log.Printf("[nothing-proxy] localhost proxy set to %v", req.LocalhostProxy)
-	_ = RestartProxyEngine()
+	_ = RestartEngineIfActive()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -365,6 +384,11 @@ func handlePreferences(w http.ResponseWriter, r *http.Request) {
 		SpeedTestURL       *string `json:"speed_test_url,omitempty"`
 		PingConcurrency    *int    `json:"ping_concurrency,omitempty"`
 		SubSendHWID        *bool   `json:"sub_send_hwid,omitempty"`
+		ProxyStack         string  `json:"proxy_stack,omitempty"`
+		TunMTU             *int    `json:"tun_mtu,omitempty"`
+		AutoPingEnabled    *bool   `json:"auto_ping_enabled,omitempty"`
+		AutoPingMinutes    *int    `json:"auto_ping_minutes,omitempty"`
+		AppLeakGuard       *bool   `json:"app_leak_guard,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -372,6 +396,14 @@ func handlePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	if m := strings.TrimSpace(req.IPv6Mode); m != "" && !domain.IsValidIPv6Mode(m) {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid ipv6_mode %q (expected disable, bypass, or proxy)", m))
+		return
+	}
+	if ps := strings.TrimSpace(req.ProxyStack); ps != "" && !domain.IsValidProxyStack(ps) {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid proxy_stack %q (expected tproxy or tun)", ps))
+		return
+	}
+	if req.TunMTU != nil && (*req.TunMTU < 1280 || *req.TunMTU > 9000) {
+		writeJSONError(w, http.StatusBadRequest, "tun_mtu must be between 1280 and 9000")
 		return
 	}
 	if req.LocalSocksPort != nil && (*req.LocalSocksPort < 1 || *req.LocalSocksPort > 65535) {
@@ -417,6 +449,31 @@ func handlePreferences(w http.ResponseWriter, r *http.Request) {
 			st.IPv6Mode = norm
 			needRestart = true
 		}
+	}
+	if ps := strings.TrimSpace(req.ProxyStack); ps != "" {
+		norm := domain.NormalizeProxyStack(ps)
+		if norm != st.EffectiveProxyStack() {
+			st.ProxyStack = norm
+			needRestart = true
+		}
+	}
+	if req.TunMTU != nil && *req.TunMTU != st.EffectiveTunMTU() {
+		st.TunMTU = *req.TunMTU
+		if st.EffectiveProxyStack() == "tun" {
+			needRestart = true
+		}
+	}
+	if req.AutoPingEnabled != nil {
+		v := *req.AutoPingEnabled
+		st.AutoPingEnabled = &v
+	}
+	if req.AutoPingMinutes != nil {
+		st.AutoPingMinutes = *req.AutoPingMinutes
+	}
+	if req.AppLeakGuard != nil && *req.AppLeakGuard != st.IsAppLeakGuard() {
+		v := *req.AppLeakGuard
+		st.AppLeakGuard = &v
+		needRestart = true
 	}
 	if req.NetworkReapply != nil {
 		v := *req.NetworkReapply
@@ -524,8 +581,8 @@ func handlePreferences(w http.ResponseWriter, r *http.Request) {
 			applyKillSwitchIptables()
 		}
 	}
-	log.Printf("[nothing-proxy] updated preferences (auto_start=%v ipv6=%s block_quic=%v oneplus_fix=%v kill_switch=%v frag=%v mux=%v)",
-		st.IsAutoStart(), st.EffectiveIPv6Mode(), st.IsBlockQUIC(), st.OnePlusFix, st.KillSwitch, st.FragmentEnabled, st.MuxEnabled)
+	log.Printf("[nothing-proxy] updated preferences (stack=%s mtu=%d auto_start=%v ipv6=%s block_quic=%v oneplus_fix=%v kill_switch=%v frag=%v mux=%v auto_ping=%v/%dm)",
+		st.EffectiveProxyStack(), st.EffectiveTunMTU(), st.IsAutoStart(), st.EffectiveIPv6Mode(), st.IsBlockQUIC(), st.OnePlusFix, st.KillSwitch, st.FragmentEnabled, st.MuxEnabled, st.IsAutoPingEnabled(), st.EffectiveAutoPingMinutes())
 
 	restarted := false
 	if needRestart {
@@ -535,8 +592,15 @@ func handlePreferences(w http.ResponseWriter, r *http.Request) {
 			restarted = true
 		}
 	}
+	go BroadcastStatusSnapshot()
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"status":               "ok",
+		"proxy_stack":          st.EffectiveProxyStack(),
+		"tun_mtu":              st.EffectiveTunMTU(),
+		"tun_available":        IsHevTunAvailable(),
+		"auto_ping_enabled":    st.IsAutoPingEnabled(),
+		"auto_ping_minutes":    st.EffectiveAutoPingMinutes(),
+		"app_leak_guard":       st.IsAppLeakGuard(),
 		"auto_start":           st.IsAutoStart(),
 		"ipv6_mode":            st.EffectiveIPv6Mode(),
 		"block_quic":           st.IsBlockQUIC(),
@@ -1137,10 +1201,11 @@ func handleSubCreate(w http.ResponseWriter, st *PanelState, req subRequestPayloa
 	if req.FetchNow {
 		count, err := UpdateSubscriptionByID(newID)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "id": newID})
+			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		_ = RestartEngineIfActive()
+		TriggerBackgroundPingAsync()
 		stUpdated := LoadState()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "id": newID, "imported": count, "subscriptions": stUpdated.Subscriptions})
 		return
@@ -1187,6 +1252,7 @@ func handleSubEdit(w http.ResponseWriter, st *PanelState, req subRequestPayload,
 			return
 		}
 		_ = RestartEngineIfActive()
+		TriggerBackgroundPingAsync()
 		stUpdated := LoadState()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "imported": count, "subscriptions": stUpdated.Subscriptions})
 		return
@@ -1218,6 +1284,7 @@ func handleSubFetch(w http.ResponseWriter, req subRequestPayload) {
 			return
 		}
 		_ = RestartEngineIfActive()
+		TriggerBackgroundPingAsync()
 		stUpdated := LoadState()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "imported": count, "subscriptions": stUpdated.Subscriptions})
 		return
@@ -1228,6 +1295,7 @@ func handleSubFetch(w http.ResponseWriter, req subRequestPayload) {
 		return
 	}
 	_ = RestartEngineIfActive()
+	TriggerBackgroundPingAsync()
 	stUpdated := LoadState()
 	resp := map[string]interface{}{"status": "ok", "imported": total, "subscriptions": stUpdated.Subscriptions}
 	if len(errs) > 0 {
@@ -1247,7 +1315,9 @@ func handleSubDelete(w http.ResponseWriter, st *PanelState, req subRequestPayloa
 	activeDeleted := removeSubNodesAndUpdateActive(st, req.ID, isPrimary)
 	SanitizePanelState(st)
 	_ = SaveState(*st)
-	if activeDeleted {
+	if len(st.Nodes) == 0 && st.ProxyMode != "direct" {
+		StopProxyEngine()
+	} else if activeDeleted {
 		_ = RestartEngineIfActive()
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "subscriptions": st.Subscriptions})
@@ -1322,9 +1392,11 @@ func handleNodes(w http.ResponseWriter, r *http.Request) {
 		_ = SaveState(st)
 		SetProbeState("untested")
 		log.Printf("[nothing-proxy] active node switched: %s", req.ID)
-		_ = RestartProxyEngine()
+		_ = RestartEngineIfActive()
+		go BroadcastStatusSnapshot()
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	case "delete":
+		activeRemoved := st.ActiveNode == req.ID
 		filtered := []NodeProfile{}
 		for _, n := range st.Nodes {
 			if n.ID != req.ID {
@@ -1332,11 +1404,18 @@ func handleNodes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		st.Nodes = filtered
-		if st.ActiveNode == req.ID {
+		if activeRemoved {
 			st.ActiveNode = ""
 		}
+		ensureValidActiveNode(&st)
 		SanitizePanelState(&st)
 		_ = SaveState(st)
+		if len(st.Nodes) == 0 && st.ProxyMode != "direct" {
+			StopProxyEngine()
+		} else if activeRemoved {
+			_ = RestartEngineIfActive()
+		}
+		go BroadcastStatusSnapshot()
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	case "bulk_delete":
 		delMap := map[string]bool{}
@@ -1366,9 +1445,12 @@ func handleNodes(w http.ResponseWriter, r *http.Request) {
 		ensureValidActiveNode(&st)
 		SanitizePanelState(&st)
 		_ = SaveState(st)
-		if activeRemoved {
+		if len(st.Nodes) == 0 && st.ProxyMode != "direct" {
+			StopProxyEngine()
+		} else if activeRemoved {
 			_ = RestartEngineIfActive()
 		}
+		go BroadcastStatusSnapshot()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "deleted": len(delMap), "nodes": st.Nodes})
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -1409,6 +1491,54 @@ func handleNodeExportURI(w http.ResponseWriter, st PanelState, req NodeEditReque
 
 func handleNodeImport(w http.ResponseWriter, st *PanelState, req NodeEditRequest) {
 	rawTrim := strings.TrimSpace(req.URI)
+	if protocol.IsHappRoutingLink(rawTrim) {
+		profile, err := protocol.ParseHappRoutingLink(rawTrim)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		protocol.ApplyHappRoutingToState(st, profile)
+		SanitizePanelState(st)
+		if err := SaveState(*st); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		log.Printf("[nothing-proxy] imported happ routing profile %q", profile.Name)
+		_ = RestartEngineIfActive()
+		go BroadcastStatusSnapshot()
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"status":           "ok",
+			"routing_imported": true,
+			"name":             profile.Name,
+		})
+		return
+	}
+
+	if protocol.IsEncryptedSubLink(rawTrim) {
+		decrypted, err := protocol.DecryptSubLink(rawTrim)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if strings.HasPrefix(strings.ToLower(decrypted), "http://") || strings.HasPrefix(strings.ToLower(decrypted), "https://") {
+			count, fetchErr := UpdateSubscription(decrypted, false)
+			if fetchErr != nil {
+				writeJSONError(w, http.StatusBadRequest, fetchErr.Error())
+				return
+			}
+			_ = RestartEngineIfActive()
+			TriggerBackgroundPingAsync()
+			go BroadcastStatusSnapshot()
+			writeJSON(w, http.StatusOK, map[string]interface{}{
+				"status":       "ok",
+				"imported":     count,
+				"sub_imported": true,
+			})
+			return
+		}
+		rawTrim = decrypted
+	}
+
 	var importedNodes []NodeProfile
 	if strings.Contains(rawTrim, "\n") || strings.HasPrefix(rawTrim, "[") || strings.Contains(rawTrim, "\"outbounds\"") {
 		if multi, err := protocol.ParseNodesFromText([]byte(rawTrim), "manual", ""); err == nil && len(multi) > 0 {
@@ -1416,7 +1546,7 @@ func handleNodeImport(w http.ResponseWriter, st *PanelState, req NodeEditRequest
 		}
 	}
 	if len(importedNodes) == 0 {
-		single, err := protocol.ParseShareURI(req.URI, "manual")
+		single, err := protocol.ParseShareURI(rawTrim, "manual")
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
@@ -1430,7 +1560,9 @@ func handleNodeImport(w http.ResponseWriter, st *PanelState, req NodeEditRequest
 	for _, node := range importedNodes {
 		log.Printf("[nothing-proxy] imported manual node: %s (%s:%d)", node.Name, node.Address, node.Port)
 	}
-	_ = RestartProxyEngine()
+	_ = RestartEngineIfActive()
+	TriggerBackgroundPingAsync()
+	go BroadcastStatusSnapshot()
 	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "imported": len(importedNodes)})
 }
 
@@ -1550,16 +1682,20 @@ func handleApps(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		st := LoadState()
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"apps":            sys.ListInstalledApps(PackagesFile),
-			"app_filter_mode": st.AppFilterMode,
-			"selected_uids":   st.SelectedUIDs,
+			"apps":             sys.ListInstalledApps(PackagesFile),
+			"app_filter_mode":  st.AppFilterMode,
+			"selected_uids":    st.SelectedUIDs,
+			"force_proxy_uids": st.ForceProxyUIDs,
+			"app_leak_guard":   st.IsAppLeakGuard(),
 		})
 		return
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
-			AppFilterMode string `json:"app_filter_mode"`
-			SelectedUIDs  []int  `json:"selected_uids"`
+			AppFilterMode  string `json:"app_filter_mode"`
+			SelectedUIDs   []int  `json:"selected_uids"`
+			ForceProxyUIDs *[]int `json:"force_proxy_uids,omitempty"`
+			AppLeakGuard   *bool  `json:"app_leak_guard,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1569,14 +1705,35 @@ func handleApps(w http.ResponseWriter, r *http.Request) {
 		if req.AppFilterMode == "whole" || req.AppFilterMode == "bypass" || req.AppFilterMode == "proxy" {
 			st.AppFilterMode = req.AppFilterMode
 		}
-		if req.SelectedUIDs == nil {
-			req.SelectedUIDs = []int{}
+		if req.SelectedUIDs != nil {
+			st.SelectedUIDs = req.SelectedUIDs
+		} else if st.SelectedUIDs == nil {
+			st.SelectedUIDs = []int{}
 		}
-		st.SelectedUIDs = req.SelectedUIDs
+		if req.ForceProxyUIDs != nil {
+			if *req.ForceProxyUIDs == nil {
+				st.ForceProxyUIDs = []int{}
+			} else {
+				st.ForceProxyUIDs = *req.ForceProxyUIDs
+			}
+		}
+		if req.AppLeakGuard != nil {
+			v := *req.AppLeakGuard
+			st.AppLeakGuard = &v
+		}
+		SanitizePanelState(&st)
 		_ = SaveState(st)
-		log.Printf("[nothing-proxy] updated per-app split tunnel (%s, %d UIDs)", st.AppFilterMode, len(st.SelectedUIDs))
-		_ = RestartProxyEngine()
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		log.Printf("[nothing-proxy] updated per-app split tunnel (%s, %d UIDs, %d force-proxy, leak_guard=%v)",
+			st.AppFilterMode, len(st.SelectedUIDs), len(st.ForceProxyUIDs), st.IsAppLeakGuard())
+		_ = RestartEngineIfActive()
+		go BroadcastStatusSnapshot()
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"status":           "ok",
+			"app_filter_mode":  st.AppFilterMode,
+			"selected_uids":    st.SelectedUIDs,
+			"force_proxy_uids": st.ForceProxyUIDs,
+			"app_leak_guard":   st.IsAppLeakGuard(),
+		})
 	}
 }
 
@@ -1622,7 +1779,7 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = RestartProxyEngine()
+			_ = RestartEngineIfActive()
 			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "message": "Config reset to factory default"})
 			return
 		}
@@ -1639,7 +1796,7 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 
 		log.Println("[nothing-proxy] updated base config.json")
-		_ = RestartProxyEngine()
+		_ = RestartEngineIfActive()
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
@@ -1653,7 +1810,7 @@ func handleConfigReset(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	_ = RestartProxyEngine()
+	_ = RestartEngineIfActive()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "message": "Config reset to factory default"})
 }
 
@@ -1700,7 +1857,7 @@ func StartWebDashboard() {
 	srv := &http.Server{
 		Handler:      mux,
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		WriteTimeout: 0, // SSE (/api/events) streams indefinitely; short handlers complete immediately
 	}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {

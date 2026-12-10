@@ -11,6 +11,9 @@ case "$ARCH" in
     ui_print "- Installing ARMv7 (armeabi-v7a) binaries for Android 6+"
     cp -f "$MODPATH/bin/arm/nothing-proxy" "$MODPATH/bin/nothing-proxy"
     cp -f "$MODPATH/bin/arm/xray" "$MODPATH/bin/xray"
+    if [ -f "$MODPATH/bin/arm/hev-socks5-tunnel" ]; then
+      cp -f "$MODPATH/bin/arm/hev-socks5-tunnel" "$MODPATH/bin/hev-socks5-tunnel"
+    fi
     ;;
   arm64)
     if [ ! -f "$MODPATH/bin/arm64/nothing-proxy" ] || [ ! -f "$MODPATH/bin/arm64/xray" ]; then
@@ -19,13 +22,27 @@ case "$ARCH" in
     ui_print "- Installing ARM64 (arm64-v8a) binaries"
     cp -f "$MODPATH/bin/arm64/nothing-proxy" "$MODPATH/bin/nothing-proxy"
     cp -f "$MODPATH/bin/arm64/xray" "$MODPATH/bin/xray"
+    if [ -f "$MODPATH/bin/arm64/hev-socks5-tunnel" ]; then
+      cp -f "$MODPATH/bin/arm64/hev-socks5-tunnel" "$MODPATH/bin/hev-socks5-tunnel"
+    fi
+    ;;
+  x64|x86_64)
+    if [ ! -f "$MODPATH/bin/x86_64/nothing-proxy" ] || [ ! -f "$MODPATH/bin/x86_64/xray" ]; then
+      abort "! Missing x86_64 binaries in this package (detected: $ARCH). Please install the universal or x86_64 zip."
+    fi
+    ui_print "- Installing x86_64 (amd64) binaries"
+    cp -f "$MODPATH/bin/x86_64/nothing-proxy" "$MODPATH/bin/nothing-proxy"
+    cp -f "$MODPATH/bin/x86_64/xray" "$MODPATH/bin/xray"
+    if [ -f "$MODPATH/bin/x86_64/hev-socks5-tunnel" ]; then
+      cp -f "$MODPATH/bin/x86_64/hev-socks5-tunnel" "$MODPATH/bin/hev-socks5-tunnel"
+    fi
     ;;
   *)
-    abort "! Unsupported architecture: $ARCH (requires arm or arm64)"
+    abort "! Unsupported architecture: $ARCH (requires arm, arm64, or x86_64)"
     ;;
 esac
 
-rm -rf "$MODPATH/bin/arm" "$MODPATH/bin/arm64"
+rm -rf "$MODPATH/bin/arm" "$MODPATH/bin/arm64" "$MODPATH/bin/x86_64"
 
 # --------------------------------------------------------------------------
 # Preserve user configuration (config.json) & UI state (state.json)
@@ -79,6 +96,9 @@ set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm_recursive "$PERSIST_DIR" 0 0 0755 0644
 set_perm "$MODPATH/bin/nothing-proxy" 0 0 0755
 set_perm "$MODPATH/bin/xray" 0 0 0755
+if [ -f "$MODPATH/bin/hev-socks5-tunnel" ]; then
+  set_perm "$MODPATH/bin/hev-socks5-tunnel" 0 0 0755
+fi
 set_perm "$MODPATH/system/bin/nothing-proxy" 0 0 0755
 
 ui_print "- Web Control Panel: http://127.0.0.1:9090 (or http://<device-ip>:9090)"

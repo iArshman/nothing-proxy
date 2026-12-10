@@ -58,17 +58,24 @@ func (s SubProfile) EffectiveIdentity() string {
 
 // NodeProfile represents a single parsed or manually authored proxy node.
 type NodeProfile struct {
-	ID        string                 `json:"id"`
-	Name      string                 `json:"name"`
-	Protocol  string                 `json:"protocol"`
-	Address   string                 `json:"address"`
-	Port      int                    `json:"port"`
-	Group     string                 `json:"group"` // "sub" or "manual"
-	SubID     string                 `json:"sub_id,omitempty"`
-	LatencyMs int                    `json:"latency_ms"`
-	PingKind  string                 `json:"ping_kind,omitempty"`  // "url" or "tcp"
-	SpeedMbps float64                `json:"speed_mbps,omitempty"` // Last measured download speed in Mbps
-	Outbound  map[string]interface{} `json:"outbound"`
+	ID         string                 `json:"id"`
+	Name       string                 `json:"name"`
+	Protocol   string                 `json:"protocol"`
+	Address    string                 `json:"address"`
+	Port       int                    `json:"port"`
+	Group      string                 `json:"group"` // "sub" or "manual"
+	SubID      string                 `json:"sub_id,omitempty"`
+	LatencyMs  int                    `json:"latency_ms"`
+	PingKind   string                 `json:"ping_kind,omitempty"`   // "url" or "tcp"
+	SpeedMbps  float64                `json:"speed_mbps,omitempty"`  // Last measured download speed in Mbps
+	LastError  string                 `json:"last_error,omitempty"`  // Last URL/TCP/speed test error detail
+	Outbound   map[string]interface{} `json:"outbound"`
+	FullConfig map[string]interface{} `json:"full_config,omitempty"` // Optional full provider Xray JSON config
+}
+
+// HasFullConfig reports whether this node carries a full provider Xray JSON config.
+func (n NodeProfile) HasFullConfig() bool {
+	return len(n.FullConfig) > 0
 }
 
 // DNSConfig stores Nothing Proxy DNS resolvers, per-side query strategies, and port-53 redirect policy.
@@ -414,9 +421,29 @@ func NormalizeIPv6Mode(m string) string {
 	return "disable"
 }
 
+// IsValidProxyStack reports whether s is a supported transparent proxy data path ("tproxy" or "tun").
+func IsValidProxyStack(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "tproxy", "tun":
+		return true
+	}
+	return false
+}
+
+// NormalizeProxyStack normalizes a proxy stack identifier, defaulting to "tproxy".
+func NormalizeProxyStack(s string) string {
+	norm := strings.ToLower(strings.TrimSpace(s))
+	if IsValidProxyStack(norm) {
+		return norm
+	}
+	return "tproxy"
+}
+
 // PanelState holds all persisted daemon, routing, subscription, DNS, geo, and node state.
 type PanelState struct {
-	ProxyMode          string        `json:"proxy_mode"` // "rule", "global", "direct"
+	ProxyMode          string        `json:"proxy_mode"`            // "rule", "global", "direct"
+	ProxyStack         string        `json:"proxy_stack,omitempty"` // "tproxy" (with redirect fallback) or "tun" (hev-socks5-tunnel)
+	TunMTU             int           `json:"tun_mtu,omitempty"`     // default 9000 (1280..65535)
 	ActiveNode         string        `json:"active_node"`
 	SubURL             string        `json:"sub_url"`
 	SubInsecure        bool          `json:"sub_insecure"`      // Ignore SSL/TLS cert errors
@@ -425,14 +452,18 @@ type PanelState struct {
 	Subscriptions      []SubProfile  `json:"subscriptions,omitempty"`
 	AppFilterMode      string        `json:"app_filter_mode"` // "whole", "bypass", or "proxy"
 	SelectedUIDs       []int         `json:"selected_uids"`
-	LocalhostProxy     bool          `json:"localhost_proxy"`      // Proxy local device (default true)
-	AllowInsecureVless bool          `json:"allow_insecure_vless"` // Ignore Xray VLESS without TLS/encryption error via local bridge
-	AutoStart          *bool         `json:"auto_start,omitempty"` // Start proxy engine automatically on boot (default true)
-	IPv6Mode           string        `json:"ipv6_mode,omitempty"`  // "disable", "bypass", or "proxy" (default "disable")
-	BlockQUIC          *bool         `json:"block_quic,omitempty"` // Block UDP port 443 QUIC for proxy reliability (default true)
-	OnePlusFix         bool          `json:"oneplus_fix"`          // Strip vendor GMS REJECT/DROP firewall chains on start
-	KillSwitch         bool          `json:"kill_switch"`          // Block outbound traffic if proxy stops or drops to prevent IP leaks
-	NetworkReapply     *bool         `json:"network_reapply,omitempty"` // Reapply iptables rules when WAN interface/gateway changes (default true)
+	ForceProxyUIDs     []int         `json:"force_proxy_uids,omitempty"` // UIDs forced through proxy bypassing geo/direct rules
+	AppLeakGuard       *bool         `json:"app_leak_guard,omitempty"`   // Block bypassed apps from hitting local SOCKS5/HTTP ports (default true)
+	LocalhostProxy     bool          `json:"localhost_proxy"`            // Proxy local device (default true)
+	AllowInsecureVless bool          `json:"allow_insecure_vless"`       // Ignore Xray VLESS without TLS/encryption error via local bridge
+	AutoStart          *bool         `json:"auto_start,omitempty"`       // Start proxy engine automatically on boot (default true)
+	AutoPingEnabled    *bool         `json:"auto_ping_enabled,omitempty"` // Background periodic node latency testing (default true)
+	AutoPingMinutes    int           `json:"auto_ping_minutes,omitempty"` // Background ping interval in minutes (default 5, 0 = off)
+	IPv6Mode           string        `json:"ipv6_mode,omitempty"`        // "disable", "bypass", or "proxy" (default "disable")
+	BlockQUIC          *bool         `json:"block_quic,omitempty"`       // Block UDP port 443 QUIC for proxy reliability (default true)
+	OnePlusFix         bool          `json:"oneplus_fix"`                // Strip vendor GMS REJECT/DROP firewall chains on start
+	KillSwitch         bool          `json:"kill_switch"`                // Block outbound traffic if proxy stops or drops to prevent IP leaks
+	NetworkReapply     *bool         `json:"network_reapply,omitempty"`  // Reapply iptables rules when WAN interface/gateway changes (default true)
 	FragmentEnabled    bool          `json:"fragment_enabled,omitempty"`
 	FragmentPackets    string        `json:"fragment_packets,omitempty"`  // "tlshello", "1-3", "1-5"
 	FragmentLength     string        `json:"fragment_length,omitempty"`   // e.g. "10-20"
@@ -486,6 +517,43 @@ func (p PanelState) IsSubSendHWID() bool {
 		return true
 	}
 	return *p.SubSendHWID
+}
+
+// EffectiveProxyStack returns "tproxy" or "tun".
+func (p PanelState) EffectiveProxyStack() string {
+	return NormalizeProxyStack(p.ProxyStack)
+}
+
+// EffectiveTunMTU returns clamped TUN MTU (1280..65535), defaulting to 9000.
+func (p PanelState) EffectiveTunMTU() int {
+	if p.TunMTU >= 1280 && p.TunMTU <= 65535 {
+		return p.TunMTU
+	}
+	return 9000
+}
+
+// IsAutoPingEnabled reports whether periodic background node pinging is enabled (defaults to true).
+func (p PanelState) IsAutoPingEnabled() bool {
+	if p.AutoPingEnabled == nil {
+		return true
+	}
+	return *p.AutoPingEnabled
+}
+
+// EffectiveAutoPingMinutes returns the background ping interval in minutes (1..120, default 5).
+func (p PanelState) EffectiveAutoPingMinutes() int {
+	if p.AutoPingMinutes >= 1 && p.AutoPingMinutes <= 120 {
+		return p.AutoPingMinutes
+	}
+	return 5
+}
+
+// IsAppLeakGuard reports whether bypassed apps are blocked from reaching local SOCKS5/HTTP ports (defaults to true).
+func (p PanelState) IsAppLeakGuard() bool {
+	if p.AppLeakGuard == nil {
+		return true
+	}
+	return *p.AppLeakGuard
 }
 
 // EffectiveIPv6Mode returns the normalized IPv6 routing policy ("disable", "bypass", or "proxy").
@@ -694,10 +762,27 @@ type XrayUpdateStatus struct {
 	Restarted       bool   `json:"restarted,omitempty"`
 }
 
-// AndroidApp represents an installed package name and Android UID.
+// AndroidApp represents an installed package name, Android UID, and user profile ID.
 type AndroidApp struct {
 	Package string `json:"package"`
 	UID     int    `json:"uid"`
+	UserID  int    `json:"user_id,omitempty"`
+	Label   string `json:"label,omitempty"`
+}
+
+// DiagnosticCheck describes a single pre-start or runtime health check item.
+type DiagnosticCheck struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Status string `json:"status"` // "ok", "warn", "error"
+	Detail string `json:"detail"`
+}
+
+// DiagnosticsReport aggregates pre-start checks for Xray config, geo assets, TUN binary, and ports.
+type DiagnosticsReport struct {
+	OK        bool              `json:"ok"`
+	CheckedAt string            `json:"checked_at"`
+	Checks    []DiagnosticCheck `json:"checks"`
 }
 
 // TrafficStats holds real-time WAN RX/TX speeds and cumulative session counters.

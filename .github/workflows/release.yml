@@ -66,7 +66,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Resolved Xray-core tag: $TAG"
 
-      - name: Build Magisk ZIP packages (Universal + ARM64 + ARMv7)
+      - name: Build Magisk ZIP packages (Universal + ARM64 + ARMv7 + x86_64 + hev-tun)
         env:
           XRAY_VER: ${{ steps.xray.outputs.tag }}
           INPUT_MOD_VER: ${{ github.event.inputs.module_version }}
@@ -78,7 +78,7 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             MOD_VER="${GITHUB_REF_NAME}"
           else
-            MOD_VER="v1.0.0-${XRAY_VER}"
+            MOD_VER="v1.1.0-${XRAY_VER}"
           fi
 
           if [ -n "$INPUT_MOD_CODE" ]; then
@@ -89,7 +89,7 @@ jobs:
             PATCH="${BASH_REMATCH[4]:-0}"
             MOD_CODE=$(( 10#$MAJOR * 100 + 10#$MINOR * 10 + 10#$PATCH ))
           else
-            MOD_CODE=$(grep -E '^versionCode=' module/module.prop | cut -d= -f2 || echo 100)
+            MOD_CODE=$(grep -E '^versionCode=' module/module.prop | cut -d= -f2 || echo 110)
           fi
 
           echo "MOD_VER=${MOD_VER}" >> "$GITHUB_ENV"
@@ -100,7 +100,7 @@ jobs:
           ./build.sh "${MOD_VER}" "${MOD_CODE}" "${XRAY_VER}" all "${GEO_SOURCE}"
           ls -lh "nothing-proxy-${MOD_VER}-"*.zip
 
-      - name: Generate Release Notes from Commits
+      - name: Generate Release Notes & Magisk/KSU OTA update.json
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (github.event.inputs.module_version != '' && github.event.inputs.module_version || format('xray-{0}', steps.xray.outputs.tag)) }}
           XRAY_VER: ${{ steps.xray.outputs.tag }}
@@ -136,14 +136,37 @@ jobs:
             echo "### Build Details"
             echo "- **Module Version:** \`${MOD_VER}\` (\`versionCode: ${MOD_CODE}\`)"
             echo "- **Xray-core:** \`${XRAY_VER}\`"
+            echo "- **Bundled TUN:** \`hev-socks5-tunnel v2.21.0\`"
+            echo "- **ABIs:** \`universal\`, \`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`"
             echo "- **Bundled Geo Source:** \`${GEO_SOURCE}\`"
             echo ""
             echo "${RANGE_HEADER}"
             echo "${COMMITS}"
           } > "${NOTES_FILE}"
 
+          cp "${NOTES_FILE}" changelog.md
+
+          BASE_DL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}"
+          write_update_json() {
+            local out_file="$1"
+            local target="$2"
+            jq -n \
+              --arg version "${MOD_VER}" \
+              --argjson versionCode "${MOD_CODE}" \
+              --arg zipUrl "${BASE_DL}/nothing-proxy-${MOD_VER}-${target}.zip" \
+              --arg changelog "${BASE_DL}/changelog.md" \
+              '{version: $version, versionCode: $versionCode, zipUrl: $zipUrl, changelog: $changelog}' \
+              > "${out_file}"
+          }
+
+          write_update_json "update.json" "universal"
+          write_update_json "update-arm64.json" "arm64-v8a"
+          write_update_json "update-armv7.json" "armeabi-v7a"
+          write_update_json "update-x86_64.json" "x86_64"
+
           echo "NOTES_FILE=${NOTES_FILE}" >> "$GITHUB_ENV"
           cat "${NOTES_FILE}"
+          cat update.json
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -160,3 +183,10 @@ jobs:
             nothing-proxy-${{ env.MOD_VER }}-arm64-v8a.zip.sha256
             nothing-proxy-${{ env.MOD_VER }}-armeabi-v7a.zip
             nothing-proxy-${{ env.MOD_VER }}-armeabi-v7a.zip.sha256
+            nothing-proxy-${{ env.MOD_VER }}-x86_64.zip
+            nothing-proxy-${{ env.MOD_VER }}-x86_64.zip.sha256
+            update.json
+            update-arm64.json
+            update-armv7.json
+            update-x86_64.json
+            changelog.md

@@ -52,13 +52,24 @@ func BuildRuntimeConfig(rawBase []byte, st domain.PanelState, tproxySupported bo
 	remoteQueryStrategy := st.DNS.EffectiveRemoteQueryStrategy()
 	queryStrategy := domain.CombinedTopLevelQueryStrategy(directQueryStrategy, remoteQueryStrategy)
 
+	activeNode, hasActive := findActiveNode(st)
 	activeNodeDomain, activeNodeIP := resolveActiveNodeHost(st)
 	defaultOutbound := "proxy"
 	if st.ActiveNode == "" || st.ProxyMode == "direct" {
 		defaultOutbound = "direct"
 	}
 
-	injectActiveProxyOutbound(cfg, st)
+	usingFullConfig := hasActive && activeNode.HasFullConfig() && st.ProxyMode != "direct"
+	var fullConfigPrimaryTag string
+	if usingFullConfig {
+		cfg, fullConfigPrimaryTag = mergeProviderFullConfig(cfg, activeNode.FullConfig)
+		if fullConfigPrimaryTag != "" && defaultOutbound == "proxy" {
+			defaultOutbound = fullConfigPrimaryTag
+		}
+	} else {
+		injectActiveProxyOutbound(cfg, st)
+	}
+
 	ensureOutboundMarksAndStrategies(cfg, directQueryStrategy)
 	usedInboundPorts := configureInbounds(cfg, st, tproxySupported)
 
@@ -74,33 +85,123 @@ func BuildRuntimeConfig(rawBase []byte, st domain.PanelState, tproxySupported bo
 	directHost := domain.ExtractHost(directDNS)
 	remoteHost := domain.ExtractHost(remoteDNS)
 
-	cfg["dns"] = buildDNSConfig(
-		cfg, st, defaultOutbound, remoteDNS, directDNS, remoteHost,
-		directQueryStrategy, remoteQueryStrategy, queryStrategy, bootstrapDomains, directDomains,
-	)
+	if !usingFullConfig || cfg["dns"] == nil {
+		cfg["dns"] = buildDNSConfig(
+			cfg, st, defaultOutbound, remoteDNS, directDNS, remoteHost,
+			directQueryStrategy, remoteQueryStrategy, queryStrategy, bootstrapDomains, directDomains,
+		)
+	}
 
 	rules := append([]interface{}{}, bridgeRules...)
+	if len(st.ForceProxyUIDs) > 0 && st.ProxyMode != "direct" {
+		rules = append(rules, map[string]interface{}{
+			"type":        "field",
+			"inboundTag":  []string{"force-proxy-in"},
+			"outboundTag": defaultOutbound,
+		})
+	}
 	rules = appendBaseDNSAndBypassRules(
 		rules, cfg, st, defaultOutbound, remoteDNS, remoteHost, directHost,
 		activeNodeDomain, activeNodeIP, extraDirectDomains, extraDirectIPs, subHosts,
 	)
-	rules = appendModeRoutingRules(rules, st, defaultOutbound)
-	rules = append(rules, map[string]interface{}{
-		"type":        "field",
-		"network":     "tcp,udp",
-		"outboundTag": defaultOutbound,
-	})
+	if !usingFullConfig {
+		rules = appendModeRoutingRules(rules, st, defaultOutbound)
+		rules = append(rules, map[string]interface{}{
+			"type":        "field",
+			"network":     "tcp,udp",
+			"outboundTag": defaultOutbound,
+		})
+	}
 
 	routing, _ := cfg["routing"].(map[string]interface{})
 	if routing == nil {
 		routing = map[string]interface{}{}
 		cfg["routing"] = routing
 	}
-	routing["domainStrategy"] = st.Geo.EffectiveDomainStrategy()
-	routing["domainMatcher"] = st.Geo.EffectiveDomainMatcher()
+	if _, hasDS := routing["domainStrategy"]; !usingFullConfig || !hasDS {
+		routing["domainStrategy"] = st.Geo.EffectiveDomainStrategy()
+	}
+	if _, hasDM := routing["domainMatcher"]; !usingFullConfig || !hasDM {
+		routing["domainMatcher"] = st.Geo.EffectiveDomainMatcher()
+	}
 	routing["rules"] = rules
 
 	return json.MarshalIndent(cfg, "", "  ")
+}
+
+func findActiveNode(st domain.PanelState) (domain.NodeProfile, bool) {
+	if st.ActiveNode == "" {
+		return domain.NodeProfile{}, false
+	}
+	for _, n := range st.Nodes {
+		if n.ID == st.ActiveNode {
+			return n, true
+		}
+	}
+	return domain.NodeProfile{}, false
+}
+
+// mergeProviderFullConfig starts from a provider's complete Xray JSON config while retaining
+// Nothing Proxy's base inbounds and ensuring direct/block/dns-out outbounds exist.
+func mergeProviderFullConfig(baseCfg, providerCfg map[string]interface{}) (map[string]interface{}, string) {
+	merged := domain.DeepCloneMap(providerCfg)
+	if baseInbounds, ok := baseCfg["inbounds"]; ok {
+		merged["inbounds"] = baseInbounds
+	}
+	if _, hasLog := merged["log"]; !hasLog {
+		if baseLog, ok := baseCfg["log"]; ok {
+			merged["log"] = baseLog
+		}
+	}
+
+	outbounds, _ := merged["outbounds"].([]interface{})
+	hasDirect := false
+	hasBlock := false
+	hasDNSOut := false
+	primaryProxyTag := ""
+
+	for _, item := range outbounds {
+		ob, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tag, _ := ob["tag"].(string)
+		proto, _ := ob["protocol"].(string)
+		switch tag {
+		case "direct":
+			hasDirect = true
+		case "block":
+			hasBlock = true
+		case "dns-out":
+			hasDNSOut = true
+		}
+		if primaryProxyTag == "" && proto != "freedom" && proto != "blackhole" && proto != "dns" && tag != "" {
+			primaryProxyTag = tag
+		}
+	}
+	if !hasDirect {
+		outbounds = append(outbounds, map[string]interface{}{
+			"tag":      "direct",
+			"protocol": "freedom",
+			"streamSettings": map[string]interface{}{
+				"sockopt": map[string]interface{}{"mark": domain.BypassMark},
+			},
+		})
+	}
+	if !hasBlock {
+		outbounds = append(outbounds, map[string]interface{}{
+			"tag":      "block",
+			"protocol": "blackhole",
+		})
+	}
+	if !hasDNSOut {
+		outbounds = append(outbounds, map[string]interface{}{
+			"tag":      "dns-out",
+			"protocol": "dns",
+		})
+	}
+	merged["outbounds"] = outbounds
+	return merged, primaryProxyTag
 }
 
 func resolveActiveNodeHost(st domain.PanelState) (domainName, ipStr string) {
@@ -219,7 +320,8 @@ func ensureOutboundMarksAndStrategies(cfg map[string]interface{}, directQueryStr
 			continue
 		}
 		tag, _ := ob["tag"].(string)
-		if tag != "direct" && tag != "proxy" && tag != "fragment" {
+		proto, _ := ob["protocol"].(string)
+		if proto == "blackhole" || proto == "dns" || tag == "block" || tag == "dns-out" {
 			continue
 		}
 		ss, _ := ob["streamSettings"].(map[string]interface{})
@@ -234,7 +336,7 @@ func ensureOutboundMarksAndStrategies(cfg map[string]interface{}, directQueryStr
 		}
 		sockopt["mark"] = domain.BypassMark
 
-		if proto, _ := ob["protocol"].(string); proto == "freedom" || tag == "direct" || tag == "fragment" {
+		if proto == "freedom" || tag == "direct" || tag == "fragment" {
 			if settings, ok := ob["settings"].(map[string]interface{}); ok {
 				if ds, ok := settings["domainStrategy"].(string); ok && ds != "" {
 					sockopt["domainStrategy"] = ds
@@ -378,6 +480,29 @@ func configureInbounds(cfg map[string]interface{}, st domain.PanelState, tproxyS
 				"network": "tcp,udp",
 				"address": "1.1.1.1",
 				"port":    53,
+			},
+		})
+	}
+	if len(st.ForceProxyUIDs) > 0 {
+		usedPorts[domain.ForceProxyPort] = true
+		tproxyMode := "redirect"
+		if tproxySupported {
+			tproxyMode = "tproxy"
+		}
+		inbounds = append(inbounds, map[string]interface{}{
+			"tag":      "force-proxy-in",
+			"listen":   "0.0.0.0",
+			"port":     domain.ForceProxyPort,
+			"protocol": "dokodemo-door",
+			"settings": map[string]interface{}{
+				"network":        "tcp,udp",
+				"followRedirect": true,
+			},
+			"sniffing": standardSniffingConfig(),
+			"streamSettings": map[string]interface{}{
+				"sockopt": map[string]interface{}{
+					"tproxy": tproxyMode,
+				},
 			},
 		})
 	}
@@ -616,9 +741,13 @@ func appendBaseDNSAndBypassRules(
 		"outboundTag": "dns-out",
 	})
 	if st.DNS.IsDNSRedirect() {
+		dnsInTags := []string{"tproxy-in", "socks-in", "http-in"}
+		if len(st.ForceProxyUIDs) > 0 {
+			dnsInTags = append(dnsInTags, "force-proxy-in")
+		}
 		rules = append(rules, map[string]interface{}{
 			"type":        "field",
-			"inboundTag":  []string{"tproxy-in", "socks-in", "http-in"},
+			"inboundTag":  dnsInTags,
 			"port":        "53",
 			"outboundTag": "dns-out",
 		})
@@ -836,6 +965,25 @@ func appendModeRoutingRules(rules []interface{}, st domain.PanelState, defaultOu
 // BuildSingleNodeProbeConfig constructs a minimal ephemeral Xray JSON config
 // listening on 127.0.0.1:socksPort and forwarding all traffic through node.
 func BuildSingleNodeProbeConfig(node domain.NodeProfile, socksPort int, allowInsecureVless bool) ([]byte, error) {
+	probeInbound := map[string]interface{}{
+		"tag":      "probe-socks-in",
+		"listen":   "127.0.0.1",
+		"port":     socksPort,
+		"protocol": "socks",
+		"settings": map[string]interface{}{
+			"auth": "noauth",
+			"udp":  true,
+		},
+	}
+
+	if node.HasFullConfig() {
+		cfg := domain.DeepCloneMap(node.FullConfig)
+		cfg["log"] = map[string]interface{}{"loglevel": "error"}
+		cfg["inbounds"] = []interface{}{probeInbound}
+		ensureOutboundMarksAndStrategies(cfg, "UseIPv4")
+		return json.Marshal(cfg)
+	}
+
 	if node.Outbound == nil {
 		return nil, fmt.Errorf("node %q missing outbound configuration", node.Name)
 	}
@@ -854,19 +1002,8 @@ func BuildSingleNodeProbeConfig(node domain.NodeProfile, socksPort int, allowIns
 	}
 
 	cfg := map[string]interface{}{
-		"log": map[string]interface{}{"loglevel": "none"},
-		"inbounds": []interface{}{
-			map[string]interface{}{
-				"tag":      "probe-socks-in",
-				"listen":   "127.0.0.1",
-				"port":     socksPort,
-				"protocol": "socks",
-				"settings": map[string]interface{}{
-					"auth": "noauth",
-					"udp":  true,
-				},
-			},
-		},
+		"log":       map[string]interface{}{"loglevel": "error"},
+		"inbounds":  []interface{}{probeInbound},
 		"outbounds": []interface{}{proxyOB, directOB},
 	}
 	ensureOutboundMarksAndStrategies(cfg, "UseIPv4")
