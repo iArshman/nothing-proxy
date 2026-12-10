@@ -1,0 +1,2365 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>Nothing Proxy</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+
+<body data-tab="status" data-state="off">
+  <div class="app-shell">
+
+    <header class="appbar">
+      <div class="brand-wrap">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" />
+            <circle cx="12" cy="11" r="2.2" />
+            <path d="M12 13.2V17" />
+          </svg>
+        </div>
+        <span class="title">NOTHING PROXY</span>
+        <span id="modVerBadge" class="brand-ver">--</span>
+      </div>
+      <span id="statusBadge" class="hidden" aria-hidden="true">LOADING</span>
+      <div class="appbar-actions">
+        <button class="ib" type="button" title="Reconnect Engine" aria-label="Reconnect" onclick="ctrl('restart')">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ================================================================
+         TAB 1: HOME
+         ================================================================ -->
+    <div class="home home-mobile">
+      <div class="hero-banner">
+        <div class="hero-banner-left">
+          <div class="glyph-beacon" aria-hidden="true">
+            <svg class="glyph-ring-svg" viewBox="0 0 40 40" fill="none">
+              <circle cx="20" cy="20" r="17" stroke="currentColor" stroke-width="2.2"
+                stroke-dasharray="18 6 8 6" stroke-linecap="round" opacity="0.9" />
+              <circle cx="20" cy="20" r="11.5" stroke="currentColor" stroke-width="1.5"
+                stroke-dasharray="2 4" stroke-linecap="round" opacity="0.55" />
+            </svg>
+            <span class="glyph-core-dot"></span>
+          </div>
+          <div class="hero-banner-copy">
+            <span id="heroLabel" class="hero-label">STANDBY</span>
+            <span id="metaLine" class="hero-meta-sub">Xray -- &middot; TPROXY &middot; SOCKS :10808</span>
+          </div>
+        </div>
+        <div class="hero-banner-right">
+          <span id="heroUptime" class="hero-up">00:00:00</span>
+          <button id="heroProbeBtn" type="button" class="hero-probe-btn" onclick="runHeroProbe()"
+            title="Verify end-to-end internet connectivity through tunnel">Probe</button>
+        </div>
+      </div>
+
+      <div hidden>
+        <div id="statBattery">--</div>
+        <div id="statModule">--</div>
+        <div id="statXray">--</div>
+      </div>
+
+      <button class="server-pick-btn" type="button" onclick="showTab('nodes'); window.scrollTo(0, 0)">
+        <div id="heroCC" class="cc">--</div>
+        <div class="server-pick-copy">
+          <div id="heroNode" class="server-pick-name is-empty">Select a Server</div>
+          <div id="heroNodeSub" class="server-pick-sub">0 servers &middot; 0 subscriptions</div>
+        </div>
+        <div class="server-pick-action">
+          <span>Switch</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </div>
+      </button>
+
+      <div class="tiles">
+        <div class="tile">
+          <div class="tile-top">
+            <small>Download <span class="arr rx">&#9660;</span></small>
+            <b id="heroRx">0 <em>B/s</em></b>
+            <i id="heroRxTotal">0 B total</i>
+          </div>
+          <svg viewBox="0 0 160 26" preserveAspectRatio="none" aria-hidden="true">
+            <path id="sparkRxFill" class="sp-fill rx" d="" />
+            <path id="sparkRxLine" class="sp-line rx" d="" />
+          </svg>
+        </div>
+        <div class="tile">
+          <div class="tile-top">
+            <small>Upload <span class="arr tx">&#9650;</span></small>
+            <b id="heroTx">0 <em>B/s</em></b>
+            <i id="heroTxTotal">0 B total</i>
+          </div>
+          <svg viewBox="0 0 160 26" preserveAspectRatio="none" aria-hidden="true">
+            <path id="sparkTxFill" class="sp-fill tx" d="" />
+            <path id="sparkTxLine" class="sp-line tx" d="" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><b id="heroLat">--</b><span>Latency</span></div>
+        <div class="stat"><b id="heroMode">Rule</b><span>Routing</span></div>
+        <div class="stat"><b id="heroBat">--</b><span>Battery</span></div>
+      </div>
+
+      <button id="heroBtn" class="cta cta-go" type="button" onclick="heroToggle()">Connect</button>
+    </div>
+
+    <!-- ================================================================
+         TAB 2: SERVERS
+         ================================================================ -->
+    <div id="p-nodes" class="native-page ns-servers-page hidden">
+      <div class="ns-page-head">
+        <h1 class="ns-title" style="margin-bottom:0">SERVERS</h1>
+        <div class="header-icon-row" onclick="event.stopPropagation()">
+          <button id="btnNodeSearch" class="hdr-ico-btn" type="button" aria-label="Search servers" title="Search servers"
+            onclick="toggleNodeSearch()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <path d="M21 21l-4.35-4.35" />
+            </svg>
+          </button>
+
+          <div class="menu-anchor">
+            <button id="btnNodeAdd" class="hdr-ico-btn" type="button" aria-label="Add server or subscription"
+              title="Add server or subscription" onclick="toggleHeaderPopover('nodeAddPopover', event)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+            <div id="nodeAddPopover" class="n-popover hidden">
+              <button id="btnNewNode" class="n-popover-item" type="button"
+                onclick="closeHeaderPopovers(); openCreateNode()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                <span>Create New Server</span>
+              </button>
+              <button class="n-popover-item" type="button" onclick="openNodeSubPanel('importPanel')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                </svg>
+                <span>Import Link / QR / JSON</span>
+              </button>
+              <button class="n-popover-item" type="button" onclick="openNodeSubPanel('subsPanel')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18M12 3a14 14 0 010 18" />
+                </svg>
+                <span>Add Subscription</span>
+              </button>
+            </div>
+          </div>
+
+          <button id="btnPingSheetOpen" class="hdr-ico-btn" type="button" aria-label="Ping and speed test"
+            title="Ping &amp; Speed Test" onclick="closeHeaderPopovers(); openPingSheet()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+            </svg>
+          </button>
+
+          <div class="menu-anchor">
+            <button id="btnNodeMore" class="hdr-ico-btn" type="button" aria-label="More server options"
+              title="More options" onclick="toggleHeaderPopover('nodeMorePopover', event)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="5" r="2" />
+                <circle cx="12" cy="12" r="2" />
+                <circle cx="12" cy="19" r="2" />
+              </svg>
+            </button>
+            <div id="nodeMorePopover" class="n-popover n-popover-wide hidden">
+              <button id="btnBulkModeToggle" class="n-popover-item" type="button"
+                onclick="closeHeaderPopovers(); toggleBulkMode()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="5" width="6" height="6" rx="1" />
+                  <path d="M5 8l1.2 1.2L8.5 7M13 8h8M3 15h6M13 15h8" />
+                </svg>
+                <span id="bulkModeToggleLbl" style="flex:1">Select Multiple</span>
+              </button>
+              <button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); pingAll(true, 'url')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+                <span>Select Fastest</span>
+              </button>
+              <button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); updateAllSubs()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <path d="M21 3v6h-6" />
+                </svg>
+                <span>Update All Subs</span>
+              </button>
+              <button class="n-popover-item" type="button" onclick="openNodeSubPanel('subsPanel')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18" />
+                </svg>
+                <span id="moreSubsBtnLabel">Manage Subscriptions (0)</span>
+              </button>
+
+              <div class="n-popover-sep"></div>
+              <div class="n-popover-lbl">SORT BY</div>
+              <button id="sortOpt-default" class="n-popover-item is-active" type="button"
+                onclick="setNodeSort('default')">
+                <span id="sortDot-default" class="n-popover-dot active" aria-hidden="true"></span>
+                <span style="flex:1">Default order</span>
+              </button>
+              <button id="sortOpt-latency" class="n-popover-item" type="button" onclick="setNodeSort('latency')">
+                <span id="sortDot-latency" class="n-popover-dot" aria-hidden="true"></span>
+                <span style="flex:1">Latency (Fastest)</span>
+              </button>
+              <button id="sortOpt-name" class="n-popover-item" type="button" onclick="setNodeSort('name')">
+                <span id="sortDot-name" class="n-popover-dot" aria-hidden="true"></span>
+                <span style="flex:1">Name (A&ndash;Z)</span>
+              </button>
+              <button id="sortOpt-protocol" class="n-popover-item" type="button" onclick="setNodeSort('protocol')">
+                <span id="sortDot-protocol" class="n-popover-dot" aria-hidden="true"></span>
+                <span style="flex:1">Protocol</span>
+              </button>
+
+              <div class="n-popover-sep"></div>
+              <div class="n-popover-lbl">DELETE SERVERS</div>
+              <button id="btnDelInvalidNodes" class="n-popover-item danger" type="button"
+                onclick="closeHeaderPopovers(); openConfirmDeleteNodes('unreachable')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M2 2l20 20" />
+                  <path d="M8.5 16.5a5 5 0 0 1 7 0" />
+                  <path d="M5 13a10 10 0 0 1 5-2.6" />
+                </svg>
+                <span style="flex:1">Invalid / Unreachable</span>
+                <span id="cntInvalidNodes" class="n-popover-cnt">0</span>
+              </button>
+              <button id="btnDelDupNodes" class="n-popover-item danger" type="button"
+                onclick="closeHeaderPopovers(); openConfirmDeleteNodes('duplicates')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="9" y="9" width="13" height="13" rx="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span style="flex:1">Duplicate Servers</span>
+                <span id="cntDupNodes" class="n-popover-cnt">0</span>
+              </button>
+              <button id="btnDelAllNodes" class="n-popover-item danger" type="button"
+                onclick="closeHeaderPopovers(); openConfirmDeleteNodes('all')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-1 14H6L5 6" />
+                  <path d="M10 11v6M14 11v6" />
+                </svg>
+                <span style="flex:1">Delete All Servers</span>
+                <span id="cntAllNodes" class="n-popover-cnt">0</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="nodeSearchWrap" class="app-search-wrap hidden">
+        <svg class="search-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2">
+          <circle cx="11" cy="11" r="8" />
+          <path d="M21 21l-4.35-4.35" />
+        </svg>
+        <input id="nodeSearch" class="np-input" type="text" placeholder="Search servers by name, protocol, host..."
+          oninput="onNodeSearchInput()">
+        <button id="nodeSearchClear" class="search-clear hidden" type="button" onclick="clearNodeSearch()"
+          aria-label="Clear search">&times;</button>
+      </div>
+
+      <div id="nodeFilterStrip" class="filter-strip-bar"></div>
+
+      <div id="subsPanel" class="m3-surface ns-drawer-panel hidden">
+        <div class="header">
+          <div class="section-heading" style="margin-bottom:0">Subscriptions</div>
+          <div class="row">
+            <button id="btnUpdateAllSubs" class="np-btn btn-blue btn-sm" type="button" onclick="updateAllSubs()">Update
+              All</button>
+            <button class="np-btn btn-sm" type="button" onclick="closeNodePanels()">Done</button>
+          </div>
+        </div>
+        <div id="subList" class="ns-list mb-8"></div>
+        <div class="meta-mono mb-8" id="subMeta">No subscriptions configured</div>
+
+        <div class="sub-form-card">
+          <input type="hidden" id="subEditId" value="">
+          <div id="subFormTitle" class="section-heading">Add Subscription</div>
+          <div class="field-grid">
+            <div>
+              <input id="subNameInput" class="np-input" type="text" placeholder="Name (e.g. Primary)">
+            </div>
+            <div>
+              <select id="subAutoSel" class="np-select">
+                <option value="0">Auto-Update: Off</option>
+                <option value="6">Every 6 Hours</option>
+                <option value="12">Every 12 Hours</option>
+                <option value="24">Every 24 Hours</option>
+              </select>
+            </div>
+          </div>
+          <input id="subUrlInput" class="np-input" type="text"
+            placeholder="https://... | happ://crypt... | incy://crypt1/...">
+          <label class="chk-inline">
+            <input id="subInsecureChk" type="checkbox">
+            <span>Ignore SSL / TLS certificate errors</span>
+          </label>
+          <div class="row">
+            <button id="btnSaveSubFetch" class="np-btn btn-green flex-2" type="button" onclick="saveSub(true)">Add &amp;
+              Fetch</button>
+            <button id="btnSaveSubOnly" class="np-btn flex-1" type="button" onclick="saveSub(false)">Save</button>
+            <button id="btnCancelSubEdit" class="np-btn btn-sm hidden" type="button"
+              onclick="resetSubForm()">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="importPanel" class="m3-surface ns-drawer-panel hidden">
+        <div class="header">
+          <div class="section-heading" style="margin-bottom:0">Import Link / Happ / QR / Xray JSON</div>
+          <button class="np-btn btn-sm" type="button" onclick="closeNodePanels()">Close</button>
+        </div>
+        <textarea id="uriInput" class="np-textarea textarea-sm"
+          placeholder="vless:// | trojan:// | vmess:// | ss:// | hy2:// | wireguard:// | happ://crypt... | incy://crypt1/..."></textarea>
+        <input id="nodeQrFileInput" type="file" accept="image/*" style="display:none"
+          onchange="handleQrFileChange(event)">
+        <div class="qr-import-bar">
+          <button class="np-btn" type="button" onclick="triggerQrScan()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" />
+              <path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h2" />
+            </svg>
+            <span>Scan QR Image</span>
+          </button>
+          <button class="np-btn btn-green flex-1" type="button" onclick="importURI()">Import &amp; Connect</button>
+        </div>
+      </div>
+
+      <div id="vlessInsecureAlert" class="alert-warn hidden" style="margin-bottom:0">
+        <b>VLESS TLS/Encryption Warning:</b> Your active VLESS node has no TLS, Reality, or VLESS encryption on a
+        public address.
+        <div class="mt-6">
+          <button class="np-btn btn-amber btn-sm" type="button" onclick="setAllowInsecureVless(true)">Enable Bypass
+            &amp; Connect</button>
+        </div>
+      </div>
+
+      <div class="split-list-head" style="padding-top:8px">
+        <span id="nodeListCountLabel" class="ns-sec-lbl" style="padding:0">NODES (0)</span>
+        <span id="nodeListActionRight" class="split-mode-hint">Tap node to switch &middot; Tap ms for URL delay</span>
+      </div>
+
+      <div id="nodeList" class="ns-node-list"></div>
+
+      <div id="bulkActionDock" class="m3-sticky-bar bulk-sticky-bar hidden">
+        <button id="btnBulkAll" type="button" class="np-btn btn-sm" onclick="toggleBulkSelectAll()">All (0)</button>
+        <div class="bulk-bar-actions">
+          <button id="btnBulkPing" type="button" class="np-btn btn-sm" disabled
+            onclick="bulkPingSelected()">Ping (0)</button>
+          <button id="btnBulkShare" type="button" class="np-btn btn-sm" disabled
+            onclick="bulkShareSelected()">Share</button>
+          <button id="btnBulkDelete" type="button" class="np-btn btn-red btn-sm" disabled
+            onclick="openConfirmDeleteNodes('selected')">Delete (0)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         TAB 3: APP SPLIT
+         ================================================================ -->
+    <div id="p-apps" class="native-page ns-split-page hidden">
+      <div class="ns-page-head">
+        <h1 class="ns-title" style="margin-bottom:0">APP SPLIT</h1>
+      </div>
+
+      <div class="ns-list">
+        <label class="ns-row split-master-row">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Enable App Split</b>
+            <span id="appSplitMasterSub">Off &middot; Whole phone routes via active policy</span>
+          </span>
+          <span class="switch">
+            <input id="appSplitMasterChk" type="checkbox" onchange="toggleAppSplitMaster(this.checked)">
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+      <input type="hidden" id="appModeSel" value="whole">
+
+      <div id="wholePhonePanel" class="whole-mode-panel">
+        <div class="whole-emblem" aria-hidden="true">
+          <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="2" width="12" height="20" rx="2.5" />
+            <path d="M10 18h4" />
+            <path d="m9.5 10.5 1.8 1.8 3.5-3.6" />
+          </svg>
+        </div>
+        <h2 class="whole-mode-title">Whole Phone Mode</h2>
+        <p class="whole-mode-desc">
+          Every installed app routes automatically through your selected Routing mode. Enable App Split to whitelist
+          or bypass individual apps.
+        </p>
+        <button type="button" class="whole-enable-btn" onclick="toggleAppSplitMaster(true)">Enable App Split</button>
+      </div>
+
+      <div id="appSplitContent" class="hidden">
+        <div class="split-mode-block">
+          <div class="split-seg-2" role="tablist" aria-label="App Split Policy">
+            <button id="appChip-proxy" type="button" role="tab" class="mode-chip" onclick="setAppMode('proxy', true)">
+              <span class="mode-chip-dot" aria-hidden="true"></span>
+              Proxy Only
+            </button>
+            <button id="appChip-bypass" type="button" role="tab" class="mode-chip active"
+              onclick="setAppMode('bypass', true)">
+              <span class="mode-chip-dot" aria-hidden="true"></span>
+              Skip Proxy
+            </button>
+          </div>
+          <div id="splitPolicyCaption" class="split-policy-caption">Apps listed below bypass the proxy directly; all other
+            phone apps use the proxy.</div>
+        </div>
+
+        <div class="split-list-head">
+          <div class="split-list-head-copy">
+            <span id="enabledAppsLabel" class="ns-sec-lbl" style="padding:0">SKIPPED APPS (0)</span>
+            <span id="enabledAppsHint" class="split-mode-hint">Direct bypass</span>
+          </div>
+          <button id="btnOpenAppPicker" class="add-app-inline-btn" type="button" onclick="openAppPicker()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            Add App
+          </button>
+        </div>
+
+        <div id="emptyAppsPanel" class="empty-apps-panel hidden">
+          <div class="whole-emblem" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+              stroke-linecap="round">
+              <rect x="4" y="4" width="6" height="6" rx="1.5" />
+              <rect x="14" y="4" width="6" height="6" rx="1.5" />
+              <rect x="4" y="14" width="6" height="6" rx="1.5" />
+              <path d="M17 14v6M14 17h6" />
+            </svg>
+          </div>
+          <h2 class="whole-mode-title">No Apps Added</h2>
+          <p id="emptyAppsDesc" class="whole-mode-desc">Select apps that should skip Nothing Proxy and connect directly.</p>
+          <button class="add-app-btn" type="button" onclick="openAppPicker()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+              stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            Add App
+          </button>
+        </div>
+
+        <div id="appList" class="ns-app-list"></div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         TAB 4: SETTINGS HUB & SUB-PAGES
+         ================================================================ -->
+    <div id="p-settings" class="native-page ns-settings-page hidden">
+      <h1 class="ns-title">SETTINGS</h1>
+
+      <div class="ns-sec-lbl first">FEATURES</div>
+      <div class="ns-list">
+        <label class="ns-row">
+          <span id="killSwitchIco" class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Kill switch</b>
+            <span id="settingsKillSub"><span class="ns-st-off">Off</span> &middot; Kill network on disconnect to avoid leaks</span>
+          </span>
+          <span class="switch">
+            <input id="killSwitchChk" type="checkbox" onchange="updatePref({ kill_switch: this.checked })">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="ns-row">
+          <span id="blockQuicIco" class="ns-ico ns-ico-guard" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2l7 4v6c0 5-3.4 9.3-7 10-3.6-.7-7-5-7-10V6l7-4z" />
+              <path d="M9 12l2 2 4-4" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Block QUIC (UDP 443)</b>
+            <span id="settingsQuicSub"><span class="ns-st-guard">On</span> &middot; Forces HTTP/3 down to TCP to stop leaks</span>
+          </span>
+          <span class="switch">
+            <input id="blockQuicChk" type="checkbox" onchange="updatePref({ block_quic: this.checked })">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <button class="ns-row" type="button" onclick="showTab('transport')">
+          <span id="settingsTransportIco" class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7h6M14 7h6M4 12h16M4 17h10M18 17h2" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>TLS Fragment &amp; Mux</b>
+            <span>Split ClientHello packets to bypass DPI &amp; multiplex streams</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsTransportVal" class="ns-val">Off</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="openPickerSheet('routing')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="6" cy="6" r="2.5" />
+              <circle cx="18" cy="6" r="2.5" />
+              <circle cx="12" cy="18" r="2.5" />
+              <path d="M6 8.5v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2M12 13.5v2" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Routing mode</b>
+            <span id="settingsRoutingSub">Split via geo &amp; bypass rules, proxy rest</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsRoutingVal" class="ns-val">Rule</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="showTab('dns')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="6" rx="2" />
+              <rect x="3" y="14" width="18" height="6" rx="2" />
+              <path d="M7 7h.01M7 17h.01" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>DNS &amp; privacy</b>
+            <span id="settingsDnsVal">1.1.1.1 &middot; Port 53 intercept On</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsDnsBadge" class="ns-val">Port 53</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="showTab('geo')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 21s7-6.2 7-11.5A7 7 0 005 9.5C5 14.8 12 21 12 21z" />
+              <circle cx="12" cy="9.5" r="2.5" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Routing &amp; geo rules</b>
+            <span id="settingsGeoSub">Ad block On &middot; Clash rule-set import</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsGeoVal" class="ns-val">Default</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="showTab('sys')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19h16" />
+              <path d="M4 5v14" />
+              <path d="M7 15l4-4 3 3 5-6" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Usage &amp; diagnostics</b>
+            <span>Data use, reachability probe and Xray-core updater</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsSysVal" class="ns-val">Idle</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+      </div>
+
+      <div class="ns-sec-lbl">CONNECTION</div>
+      <div class="ns-list">
+        <button class="ns-row" type="button" onclick="showTab('subs')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 11a9 9 0 0 1 9 9" />
+              <path d="M4 4a16 16 0 0 1 16 16" />
+              <circle cx="5" cy="19" r="1.4" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Subscriptions</b>
+            <span id="settingsSubsSub">Add remote provider URLs to manage server feeds</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsSubsVal" class="ns-val">0</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <label class="ns-row">
+          <span id="tetherOnlyIco" class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+              <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+              <circle cx="12" cy="20" r="1.2" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Tether-only gateway</b>
+            <span id="settingsLocalSub"><span class="ns-st-off">Off</span> &middot; Proxies this phone plus hotspot &amp; USB</span>
+          </span>
+          <span class="switch">
+            <input id="localhostProxyChk" type="checkbox" onchange="toggleLocalhostProxy(!this.checked)">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <button class="ns-row" id="t-clients" type="button" onclick="showTab('clients')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="14" height="10" rx="2" />
+              <path d="M2 18h14" />
+              <rect x="17" y="8" width="5" height="10" rx="1" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Tethered clients</b>
+            <span>Hotspot &amp; USB devices routed through gateway</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsClientsVal" class="ns-val">0</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="openPickerSheet('ipv6')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>IPv6 routing</b>
+            <span id="settingsIpv6Sub">Drops IPv6 packets to prevent leaks</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsIpv6Val" class="ns-val">Block</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="showTab('ports')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Local proxy ports</b>
+            <span id="settingsPortsSub">SOCKS5 :10808 &middot; HTTP :10809</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsPortsVal" class="ns-val">:10808</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <label class="ns-row">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 7.8-1.2" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Allow plain VLESS</b>
+            <span id="settingsVlessSub"><span class="ns-st-off">Off</span> &middot; Require TLS, Reality, or encryption</span>
+          </span>
+          <span class="switch">
+            <input id="allowInsecureVlessChk" type="checkbox" onchange="toggleAllowInsecureVless(this.checked)">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="ns-row">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.66 0 3-4.03 3-9s-1.34-9-3-9m0 18c-1.66 0-3-4.03-3-9s1.34-9 3-9" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Net-switch rule reapply</b>
+            <span id="settingsNetReapplySub"><span class="ns-st-on">On</span> &middot; Re-arms netfilter on Wi-Fi &harr; 4G/5G switch</span>
+          </span>
+          <span class="switch">
+            <input id="networkReapplyChk" type="checkbox" onchange="updatePref({ network_reapply: this.checked })">
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+
+      <div class="ns-sec-lbl">SYSTEM</div>
+      <div class="ns-list">
+        <label class="ns-row">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2v10" />
+              <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Start on boot</b>
+            <span id="settingsBootSub"><span class="ns-st-on">On</span> &middot; Launch automatically on Magisk boot</span>
+          </span>
+          <span class="switch">
+            <input id="autoStartChk" type="checkbox" onchange="updatePref({ auto_start: this.checked })">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <div class="ns-row ns-row-static">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path
+                d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Vendor GMS firewall fix</b>
+            <span id="settingsGmsSub"><span class="ns-st-off">Off</span> &middot; Flush fw_OUTPUT &amp; zte_fw_gms drops</span>
+          </span>
+          <span class="ns-end">
+            <button class="ns-run-btn" type="button" onclick="runGmsFix()">Run</button>
+            <label class="switch" aria-label="Auto-apply Vendor GMS firewall fix">
+              <input id="oneplusFixChk" type="checkbox" onchange="updatePref({ oneplus_fix: this.checked })">
+              <span class="slider"></span>
+            </label>
+          </span>
+        </div>
+
+        <button class="ns-row" type="button" onclick="showTab('config')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Backup &amp; config</b>
+            <span>Export or restore backup JSON</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsCfgVal" class="ns-val">0</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+
+        <button class="ns-row" type="button" onclick="showTab('logs')">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" />
+              <path d="M14 3v5h5M9 13h6M9 17h6" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Runtime logs</b>
+            <span>Live daemon &amp; Xray stdout/stderr feed</span>
+          </span>
+          <span class="ns-end">
+            <span id="settingsLogsVal" class="ns-val">--</span>
+            <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.1">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </span>
+        </button>
+      </div>
+
+      <div id="settingsFooterMeta" class="st-footer-meta">NOTHING PROXY</div>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: SYSTEM & DIAGNOSTICS
+         ================================================================ -->
+    <div id="p-status" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">Usage &amp; diagnostics</h1>
+      </div>
+
+      <div class="ns-sec-lbl first">ACTIVE CONNECTION</div>
+      <div class="ns-panel">
+        <div class="ns-conn-line">
+          <span id="sysConnDot" class="ns-conn-dot" aria-hidden="true"></span>
+          <div id="statCardActiveNode" class="text-active-node" style="flex:1;min-width:0">No proxy node currently active</div>
+        </div>
+      </div>
+
+      <div class="probe-head-row">
+        <div class="ns-sec-lbl" style="padding:0">TUNNEL REACHABILITY PROBE</div>
+        <button id="btnRunConnectivity" class="np-btn btn-sm" type="button" onclick="checkConnectivity()">Run Check</button>
+      </div>
+      <div class="ns-split-grid">
+        <div class="ns-split-cell">
+          <div class="stat-lbl">Google (HTTP 204)</div>
+          <div class="stat-val" id="probeGoogleVal">Not Tested</div>
+          <div class="stat-lbl" id="probeGoogleSub">Tap Run Check</div>
+        </div>
+        <div class="ns-split-cell">
+          <div class="stat-lbl">GitHub Direct / Tunnel</div>
+          <div class="stat-val" id="probeGithubVal">Not Tested</div>
+          <div class="stat-lbl" id="probeGithubSub">Tap Run Check</div>
+        </div>
+      </div>
+
+      <div class="ns-sec-lbl">XRAY-CORE ENGINE UPDATER</div>
+      <div class="ns-panel">
+        <div class="header mb-8" style="margin-bottom:0">
+          <div>
+            <div id="xrayUpdCur" style="font-weight:600;font-size:14.5px;color:#ffffff">Installed: --</div>
+            <div id="xrayUpdSub" class="node-meta-mono" style="margin-top:3px">Check GitHub releases for latest Xray-core ARM binary</div>
+          </div>
+          <div class="row">
+            <button id="btnCheckXrayUpd" class="np-btn btn-sm" type="button" onclick="checkXrayUpdate()">Check Updates</button>
+            <button id="btnApplyXrayUpd" class="np-btn btn-green btn-sm hidden" type="button"
+              onclick="applyXrayUpdate()">Update Core</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="probe-head-row">
+        <div class="ns-sec-lbl" style="padding:0">LIVE NETWORK SPEED</div>
+        <button id="btnResetTraffic" class="np-btn btn-sm" type="button" onclick="resetTrafficCounters()">Reset Counters</button>
+      </div>
+      <div class="ns-panel" style="padding:0;overflow:hidden">
+        <div class="ns-panel-bar">
+          <span id="statCardNetIfs" class="node-meta-mono">Idle</span>
+        </div>
+        <div class="ns-split-grid is-embedded">
+          <div class="ns-split-cell">
+            <div class="stat-lbl">Download (In)</div>
+            <div class="stat-val stat-val-lg stat-rx" id="statCardNetIn">0 B/s</div>
+            <div class="stat-lbl" id="statCardNetInTotal">Total: 0 B</div>
+          </div>
+          <div class="ns-split-cell">
+            <div class="stat-lbl">Upload (Out)</div>
+            <div class="stat-val stat-val-lg stat-tx" id="statCardNetOut">0 B/s</div>
+            <div class="stat-lbl" id="statCardNetOutTotal">Total: 0 B</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ns-sec-lbl">DEVICE &amp; CORE METRICS</div>
+      <div class="ns-split-grid ns-split-quad">
+        <div class="ns-split-cell">
+          <div class="stat-lbl">Device Battery</div>
+          <div class="stat-val" id="statCardBattery">--</div>
+          <div class="stat-lbl" id="statCardBatteryStatus">Status: --</div>
+        </div>
+        <div class="ns-split-cell">
+          <div class="stat-lbl">Nothing Proxy</div>
+          <div class="stat-val" id="statCardModuleCPU">CPU: --</div>
+          <div class="stat-lbl" id="statCardModuleRAM">RAM: --</div>
+        </div>
+        <div class="ns-split-cell">
+          <div class="stat-lbl">Xray Core</div>
+          <div class="stat-val" id="statCardXrayCPU">CPU: --</div>
+          <div class="stat-lbl" id="statCardXrayRAM">RAM: --</div>
+        </div>
+        <div class="ns-split-cell">
+          <div class="stat-lbl">Active Core PIDs</div>
+          <div class="stat-val" id="statCardPIDs">--</div>
+          <div class="stat-lbl" id="statCardNetMode">Mode: --</div>
+        </div>
+      </div>
+
+      <div class="ns-sec-lbl">PROBE &amp; SPEED TEST DEFAULTS</div>
+      <div class="ns-panel">
+        <div class="field-lbl">Delay Test URL (HTTP 204)</div>
+        <input id="delayTestUrlInput" class="np-input" type="url"
+          placeholder="https://www.gstatic.com/generate_204" oninput="probeDirty=true">
+        <div class="field-lbl">Speed Benchmark URL</div>
+        <input id="speedTestUrlInput" class="np-input" type="url"
+          placeholder="https://speed.cloudflare.com/__down?bytes=10000000" oninput="probeDirty=true">
+        <div class="field-grid mb-8">
+          <div>
+            <div class="field-lbl">Ping Concurrency</div>
+            <input id="pingConcurrencyInput" class="np-input" type="number" min="1" max="20" value="5"
+              style="margin-bottom:0" oninput="probeDirty=true">
+          </div>
+          <div style="display:flex;align-items:flex-end">
+            <button class="np-btn btn-green btn-full" type="button" onclick="saveProbeDefaults()">Save Probe
+              Settings</button>
+          </div>
+        </div>
+      </div>
+
+      <button class="np-btn btn-full" type="button" onclick="runGmsFix()">Flush Vendor GMS Firewall Chains Now</button>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: TLS FRAGMENT & MUX
+         ================================================================ -->
+    <div id="p-transport" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">TLS Fragment &amp; Mux</h1>
+      </div>
+
+      <div class="native-page-sub" style="margin-top:-2px">
+        Split TLS ClientHello handshakes to defeat SNI throttling and optionally multiplex outbound connections via XUDP.
+      </div>
+
+      <div class="ns-list">
+        <label class="ns-row">
+          <span id="fragIco" class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7h6M14 7h6M4 12h16M4 17h10M18 17h2" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>TLS Fragment</b>
+            <span id="fragEnabledSub"><span class="ns-st-off">Off</span> &middot; Send standard unfragmented TLS frames</span>
+          </span>
+          <span class="switch">
+            <input id="fragEnabledChk" type="checkbox" onchange="onTransportFieldChange()">
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+
+      <div id="fragParamsPanel" class="ns-panel hidden">
+        <div class="field-lbl">Packets Mode</div>
+        <select id="fragPacketsSel" class="np-select" onchange="onTransportFieldChange()">
+          <option value="tlshello">tlshello (Split ClientHello only &mdash; Recommended)</option>
+          <option value="1-3">1-3 (Split first 3 TCP packets)</option>
+          <option value="1-5">1-5 (Split first 5 TCP packets)</option>
+        </select>
+        <div class="field-grid">
+          <div>
+            <div class="field-lbl">Fragment Length (Bytes)</div>
+            <input id="fragLengthInput" class="np-input" style="margin-bottom:0" type="text" placeholder="10-20"
+              oninput="onTransportFieldChange()">
+          </div>
+          <div>
+            <div class="field-lbl">Interval (ms)</div>
+            <input id="fragIntervalInput" class="np-input" style="margin-bottom:0" type="text" placeholder="10-20"
+              oninput="onTransportFieldChange()">
+          </div>
+        </div>
+      </div>
+
+      <div class="ns-sec-lbl">MULTIPLEX (MUX &amp; XUDP)</div>
+      <div class="ns-list">
+        <label class="ns-row">
+          <span id="muxIco" class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="6" cy="7" r="2.2" />
+              <circle cx="6" cy="17" r="2.2" />
+              <circle cx="18" cy="12" r="2.2" />
+              <path d="M8.2 7.8l7.6 3.4M8.2 16.2l7.6-3.4" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Enable Mux.Cool</b>
+            <span id="muxEnabledSub"><span class="ns-st-off">Off</span> &middot; Direct per-connection TCP/Vision streams</span>
+          </span>
+          <span class="switch">
+            <input id="muxEnabledChk" type="checkbox" onchange="onTransportFieldChange()">
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+
+      <div id="muxParamsPanel" class="ns-panel hidden">
+        <div class="field-grid">
+          <div>
+            <div class="field-lbl">TCP Concurrency</div>
+            <input id="muxConcurrencyInput" class="np-input" type="number" min="1" max="64" value="8"
+              oninput="onTransportFieldChange()">
+          </div>
+          <div>
+            <div class="field-lbl">XUDP Concurrency</div>
+            <input id="muxXudpInput" class="np-input" type="number" min="1" max="64" value="8"
+              oninput="onTransportFieldChange()">
+          </div>
+        </div>
+        <div class="field-lbl">QUIC over XUDP Policy</div>
+        <select id="muxQuicSel" class="np-select" style="margin-bottom:0" onchange="onTransportFieldChange()">
+          <option value="reject">Reject UDP 443 inside Mux (Recommended)</option>
+          <option value="proxy">Proxy UDP 443 inside Mux</option>
+        </select>
+      </div>
+
+      <button class="np-btn btn-green btn-full" type="button" onclick="saveTransportSettings()">Save &amp; Apply
+        Transport</button>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: LOCAL PROXY PORTS
+         ================================================================ -->
+    <div id="p-ports" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">Local proxy ports</h1>
+      </div>
+
+      <div class="native-page-sub" style="margin-top:-2px">
+        Expose local SOCKS5 and HTTP proxy listeners for manual app configs or LAN/hotspot devices.
+      </div>
+
+      <div class="ns-sec-lbl first">LISTENER PORTS</div>
+      <div class="ns-panel">
+        <div class="field-grid">
+          <div>
+            <div class="field-lbl">SOCKS5 Port</div>
+            <input id="socksPortInput" class="np-input" style="margin-bottom:0" type="number" min="1024" max="65535"
+              value="10808" oninput="onPortsFieldChange()">
+          </div>
+          <div>
+            <div class="field-lbl">HTTP Proxy Port</div>
+            <input id="httpPortInput" class="np-input" style="margin-bottom:0" type="number" min="1024" max="65535"
+              value="10809" oninput="onPortsFieldChange()">
+          </div>
+        </div>
+      </div>
+
+      <div class="ns-sec-lbl">ACCESS &amp; AUTHENTICATION</div>
+      <div class="ns-list">
+        <label class="ns-row">
+          <span class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3a13 13 0 0 1 0 18" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Allow LAN / hotspot clients</b>
+            <span id="proxyLanSub"><span class="ns-st-off">Off</span> &middot; Loopback 127.0.0.1 only</span>
+          </span>
+          <span class="switch">
+            <input id="proxyLanChk" type="checkbox" onchange="onPortsFieldChange()">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="ns-row">
+          <span id="proxyAuthIco" class="ns-ico" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>Require SOCKS5 / HTTP auth</b>
+            <span id="proxyAuthSub"><span class="ns-st-off">Off</span> &middot; Open local access (noauth)</span>
+          </span>
+          <span class="switch">
+            <input id="proxyAuthChk" type="checkbox" onchange="onPortsFieldChange()">
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+
+      <div id="proxyAuthCredsPanel" class="ns-panel hidden">
+        <div class="field-grid">
+          <div>
+            <div class="field-lbl">Username</div>
+            <input id="proxyUserInput" class="np-input" style="margin-bottom:0" type="text" placeholder="nothing"
+              oninput="onPortsFieldChange()">
+          </div>
+          <div>
+            <div class="field-lbl">Password</div>
+            <input id="proxyPassInput" class="np-input" style="margin-bottom:0" type="password" placeholder="Secret"
+              oninput="onPortsFieldChange()">
+          </div>
+        </div>
+      </div>
+
+      <button class="np-btn btn-green btn-full" type="button" onclick="saveLocalProxySettings()">Save &amp; Apply
+        Ports</button>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: SUBSCRIPTIONS MANAGER
+         ================================================================ -->
+    <div id="p-subs" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">Subscriptions</h1>
+        <button id="btnUpdateAllSubsPage" class="np-btn btn-blue btn-sm hidden" type="button"
+          onclick="updateAllSubs()">Update All</button>
+      </div>
+
+      <div id="settingsSubSummary" class="native-page-sub" style="margin-top:-2px">
+        Supports standard, Base64, Happ (happ://crypt), and Incy (incy://crypt1) provider feeds.
+      </div>
+
+      <div class="ns-sec-lbl first">ACTIVE FEEDS</div>
+      <div id="settingsSubEmpty" class="notice-bar">No subscriptions configured yet. Add one below.</div>
+      <div id="settingsSubList" class="ns-list hidden"></div>
+
+      <div id="settingsSubFormTitle" class="ns-sec-lbl">ADD SUBSCRIPTION</div>
+      <div class="ns-panel">
+        <input type="hidden" id="settingsSubEditId" value="">
+        <div class="field-grid">
+          <div>
+            <input id="settingsSubNameInput" class="np-input" type="text" placeholder="Name (e.g. Primary)">
+          </div>
+          <div>
+            <select id="settingsSubAutoSel" class="np-select">
+              <option value="0">Auto-Update: Off</option>
+              <option value="6">Every 6 Hours</option>
+              <option value="12">Every 12 Hours</option>
+              <option value="24">Every 24 Hours</option>
+            </select>
+          </div>
+        </div>
+        <input id="settingsSubUrlInput" class="np-input" type="text"
+          placeholder="https://... | happ://crypt... | incy://crypt1/..." oninput="onSettingsSubUrlInput(this.value)">
+        <div class="field-grid">
+          <div>
+            <div class="field-lbl">Request Identity</div>
+            <select id="settingsSubIdentitySel" class="np-select" onchange="onSettingsSubIdentityChange(this.value)">
+              <option value="happ">Happ Android (Default)</option>
+              <option value="incy">Incy Client</option>
+              <option value="custom">Custom User-Agent</option>
+            </select>
+          </div>
+          <div>
+            <div class="field-lbl">User-Agent Header</div>
+            <input id="settingsSubUserAgentInput" class="np-input" type="text" value="Happ/2.4.1 (Android)"
+              placeholder="Happ/2.4.1 (Android)">
+          </div>
+        </div>
+        <label class="chk-inline">
+          <input id="settingsSubSendHwidChk" type="checkbox" checked>
+          <span>Send device HWID &amp; OS headers with provider sync</span>
+        </label>
+        <label class="chk-inline">
+          <input id="settingsSubInsecureChk" type="checkbox">
+          <span>Ignore SSL / TLS certificate errors</span>
+        </label>
+        <div class="row">
+          <button id="btnSettingsSubSaveFetch" class="np-btn btn-green flex-2" type="button"
+            onclick="saveSettingsSub(true)">Add &amp; Fetch</button>
+          <button id="btnSettingsSubSaveOnly" class="np-btn flex-1" type="button"
+            onclick="saveSettingsSub(false)">Save</button>
+          <button id="btnSettingsSubCancel" class="np-btn btn-sm hidden" type="button"
+            onclick="resetSettingsSubForm()">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: DNS & PRIVACY
+         ================================================================ -->
+    <div id="p-dns" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">DNS &amp; privacy</h1>
+      </div>
+
+      <div class="native-page-sub" style="margin-top:-2px">Direct DNS resolves server domains and local bypasses; Remote
+        DNS handles proxied traffic.</div>
+
+      <div class="ns-list">
+        <label class="ns-row">
+          <span class="ns-ico ns-ico-guard" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2l7 4v6c0 5-3.4 9.3-7 10-3.6-.7-7-5-7-10V6l7-4z" />
+              <path d="M9 12h6" />
+            </svg>
+          </span>
+          <span class="ns-copy">
+            <b>DNS redirect (Port 53)</b>
+            <span>Route UDP/TCP 53 through Xray internal DNS and prevent leaks</span>
+          </span>
+          <span class="switch">
+            <input id="dnsRedirectChk" type="checkbox" checked>
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+
+      <div class="ns-sec-lbl first">REMOTE DNS (PROXIED)</div>
+      <div class="ns-panel">
+        <input id="dnsRemoteInput" class="np-input" type="text" placeholder="tcp://1.1.1.1"
+          oninput="syncDNSChips()">
+        <div id="dnsRemoteChips" class="chip-row">
+          <button class="np-btn btn-sm" type="button" data-val="tcp://1.1.1.1"
+            onclick="setDNSField('dnsRemoteInput','tcp://1.1.1.1')">1.1.1.1 (TCP)</button>
+          <button class="np-btn btn-sm" type="button" data-val="1.1.1.1"
+            onclick="setDNSField('dnsRemoteInput','1.1.1.1')">1.1.1.1 (UDP)</button>
+          <button class="np-btn btn-sm" type="button" data-val="tcp://8.8.8.8"
+            onclick="setDNSField('dnsRemoteInput','tcp://8.8.8.8')">8.8.8.8 (TCP)</button>
+          <button class="np-btn btn-sm" type="button" data-val="https://1.1.1.1/dns-query"
+            onclick="setDNSField('dnsRemoteInput','https://1.1.1.1/dns-query')">Cloudflare DoH</button>
+          <button class="np-btn btn-sm" type="button" data-val="https://dns.google/dns-query"
+            onclick="setDNSField('dnsRemoteInput','https://dns.google/dns-query')">Google DoH</button>
+        </div>
+        <div class="field-lbl">Remote Query Strategy</div>
+        <select id="dnsRemoteStrategySel" class="np-select" style="margin-bottom:0">
+          <option value="UseIPv4">UseIPv4 (Recommended)</option>
+          <option value="UseIP">UseIP (IPv4 + IPv6)</option>
+          <option value="UseIPv6">UseIPv6 (IPv6 only)</option>
+        </select>
+      </div>
+
+      <div class="ns-sec-lbl">DIRECT DNS (BYPASS)</div>
+      <div class="ns-panel">
+        <input id="dnsDirectInput" class="np-input" type="text" placeholder="1.1.1.1" oninput="syncDNSChips()">
+        <div id="dnsDirectChips" class="chip-row">
+          <button class="np-btn btn-sm" type="button" data-val="1.1.1.1"
+            onclick="setDNSField('dnsDirectInput','1.1.1.1')">1.1.1.1</button>
+          <button class="np-btn btn-sm" type="button" data-val="localhost"
+            onclick="setDNSField('dnsDirectInput','localhost')">System DNS</button>
+          <button class="np-btn btn-sm" type="button" data-val="10.202.10.202"
+            onclick="setDNSField('dnsDirectInput','10.202.10.202')">Shecan</button>
+          <button class="np-btn btn-sm" type="button" data-val="77.88.8.8"
+            onclick="setDNSField('dnsDirectInput','77.88.8.8')">Yandex</button>
+          <button class="np-btn btn-sm" type="button" data-val="223.5.5.5"
+            onclick="setDNSField('dnsDirectInput','223.5.5.5')">AliDNS</button>
+        </div>
+        <div class="field-lbl">Direct Query Strategy</div>
+        <select id="dnsDirectStrategySel" class="np-select" style="margin-bottom:0">
+          <option value="UseIPv4">UseIPv4 (Recommended)</option>
+          <option value="UseIP">UseIP (IPv4 + IPv6)</option>
+          <option value="UseIPv6">UseIPv6 (IPv6 only)</option>
+        </select>
+      </div>
+
+      <button class="np-btn btn-green btn-full" type="button" onclick="saveDNS()">Save &amp; Apply DNS</button>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: ROUTING & GEO RULES
+         ================================================================ -->
+    <div id="p-geo" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">Routing &amp; geo rules</h1>
+      </div>
+
+      <div class="ns-sec-lbl first">BUILT-IN POLICIES (RULE MODE)</div>
+      <div class="ns-list">
+        <label class="ns-row">
+          <span class="ns-copy">
+            <b>Bypass Iran Domestic Traffic</b>
+            <span>Route <code>.ir</code> domains &amp; Iranian IPs directly without VPN.</span>
+          </span>
+          <span class="switch">
+            <input id="geoBypassIranChk" type="checkbox">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="ns-row">
+          <span class="ns-copy">
+            <b>Bypass China Traffic</b>
+            <span>Directly route <code>geosite:cn</code> and <code>geoip:cn</code>.</span>
+          </span>
+          <span class="switch">
+            <input id="geoBypassCNChk" type="checkbox">
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="ns-row">
+          <span class="ns-copy">
+            <b>Block Ads &amp; Tracking</b>
+            <span>Drop ad domains via <code>geosite:category-ads-all</code>.</span>
+          </span>
+          <span class="switch">
+            <input id="geoBlockAdsChk" type="checkbox">
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+
+      <div class="ns-sec-lbl">ENGINE MATCHING STRATEGY</div>
+      <div class="ns-panel">
+        <div class="field-lbl">Domain Strategy</div>
+        <select id="geoDomainStrategySel" class="np-select">
+          <option value="AsIs">AsIs (Route by domain/sniffing only)</option>
+          <option value="IPIfNonMatch">IPIfNonMatch (Resolve IP if no domain rule matches)</option>
+          <option value="IPOnDemand">IPOnDemand (Resolve IP before matching IP rules)</option>
+        </select>
+        <div class="field-lbl">Domain Matcher</div>
+        <select id="geoDomainMatcherSel" class="np-select" style="margin-bottom:0">
+          <option value="hybrid">hybrid (Balanced MPH + Trie)</option>
+          <option value="linear">linear (Lower RAM linear scan)</option>
+        </select>
+      </div>
+
+      <div class="ns-sec-lbl">IMPORT CLASH RULE-SET URL</div>
+      <div class="ns-panel">
+        <div class="meta mb-8">Fetch remote Mihomo / Clash rule-set YAML/text URLs (<code>DOMAIN</code>,
+          <code>DOMAIN-SUFFIX</code>, <code>IP-CIDR</code>).</div>
+        <input id="clashRuleUrlInput" class="np-input" type="url"
+          placeholder="https://raw.githubusercontent.com/.../rules.yaml">
+        <div class="clash-import-row" style="margin-bottom:0">
+          <select id="clashRuleTargetSel" class="np-select" style="margin-bottom:0">
+            <option value="proxy">Target: Force Proxy</option>
+            <option value="direct">Target: Direct Bypass</option>
+            <option value="block">Target: Block / Drop</option>
+          </select>
+          <button id="btnImportClashRules" class="np-btn btn-blue" type="button"
+            onclick="importClashRuleSet()">Import Rules</button>
+        </div>
+      </div>
+
+      <details class="adv-fold">
+        <summary>Custom Domain &amp; IP Rules</summary>
+        <div class="adv-body">
+          <div class="meta mb-8">One entry per line (e.g. <code>domain:ir</code>, <code>geosite:google</code>,
+            <code>1.2.3.4</code>, <code>10.0.0.0/8</code>).</div>
+          <div class="rule-cols">
+            <div class="rule-card">
+              <div class="field-lbl field-lbl-direct">Direct Domains</div>
+              <textarea id="geoDirectDomains" class="np-textarea textarea-md"
+                placeholder="domain:ir&#10;mybank.com"></textarea>
+              <div class="field-lbl field-lbl-direct">Direct IPs &amp; CIDRs</div>
+              <textarea id="geoDirectIPs" class="np-textarea textarea-md" style="margin-bottom:0"
+                placeholder="geoip:ir&#10;192.168.0.0/16"></textarea>
+            </div>
+            <div class="rule-card">
+              <div class="field-lbl field-lbl-proxy">Force Proxy Domains</div>
+              <textarea id="geoProxyDomains" class="np-textarea textarea-md"
+                placeholder="geosite:google&#10;geosite:telegram"></textarea>
+              <div class="field-lbl field-lbl-proxy">Force Proxy IPs &amp; CIDRs</div>
+              <textarea id="geoProxyIPs" class="np-textarea textarea-md" style="margin-bottom:0"
+                placeholder="geoip:telegram"></textarea>
+            </div>
+            <div class="rule-card">
+              <div class="field-lbl field-lbl-block">Block Domains</div>
+              <textarea id="geoBlockDomains" class="np-textarea textarea-md"
+                placeholder="geosite:category-ads"></textarea>
+              <div class="field-lbl field-lbl-block">Block IPs &amp; CIDRs</div>
+              <textarea id="geoBlockIPs" class="np-textarea textarea-md" style="margin-bottom:0"
+                placeholder="198.51.100.99"></textarea>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <button class="np-btn btn-green btn-full" type="button" onclick="saveGeo()">Save &amp; Apply Geo Rules</button>
+
+      <details class="adv-fold">
+        <summary>
+          <span>Geo Database Files</span>
+          <span id="geoSourceBadge" class="node-meta-mono">Installed: --</span>
+        </summary>
+        <div class="adv-body">
+          <div class="meta-mono" id="geoAssetMeta">Checking geo files...</div>
+          <div class="ns-split-grid mb-10">
+            <div class="ns-split-cell">
+              <div class="stat-lbl">geoip.dat</div>
+              <div id="geoipStatus" class="meta" style="margin:4px 0 0">Status: Loading...</div>
+            </div>
+            <div class="ns-split-cell">
+              <div class="stat-lbl">geosite.dat</div>
+              <div id="geositeStatus" class="meta" style="margin:4px 0 0">Status: Loading...</div>
+            </div>
+          </div>
+          <div class="section-heading">Geo Ruleset Source</div>
+          <select id="geoSourceSel" class="np-select" onchange="onGeoSourceSelect(this.value)">
+            <option value="chocolate4u">Iran Rules &mdash; Chocolate4U/Iran-v2ray-rules</option>
+            <option value="fdeghy">Iran Rules &mdash; FDeghy/Iran-v2ray-rules</option>
+            <option value="loyalsoldier">Global Rules &mdash; Loyalsoldier/v2ray-rules-dat</option>
+            <option value="custom">Custom Download URLs</option>
+          </select>
+          <div class="chip-row">
+            <button id="geoPreset-chocolate4u" class="np-btn btn-sm" type="button"
+              onclick="setGeoPreset('chocolate4u')">Chocolate4U</button>
+            <button id="geoPreset-fdeghy" class="np-btn btn-sm" type="button"
+              onclick="setGeoPreset('fdeghy')">FDeghy</button>
+            <button id="geoPreset-loyalsoldier" class="np-btn btn-sm" type="button"
+              onclick="setGeoPreset('loyalsoldier')">Loyalsoldier</button>
+          </div>
+          <div id="geoSourceHint" class="node-sub-prose mb-8">Choose a preset or enter custom URLs, then tap Update.</div>
+          <div class="field-lbl">GeoIP Download URL</div>
+          <input id="geoIpUrlInput" class="np-input" type="text" oninput="syncGeoSourceSelection()"
+            placeholder="https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/geoip.dat">
+          <div class="field-lbl">GeoSite Download URL</div>
+          <input id="geoSiteUrlInput" class="np-input" type="text" oninput="syncGeoSourceSelection()"
+            placeholder="https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/geosite.dat">
+          <label class="chk-inline">
+            <input id="geoInsecureChk" type="checkbox">
+            <span>Ignore SSL / TLS certificate errors</span>
+          </label>
+          <div class="row">
+            <button id="btnUpdateGeo" class="np-btn btn-blue flex-2" type="button"
+              onclick="updateGeoDatabases()">Switch &amp; Update Geo Files</button>
+            <button id="btnSaveGeoSource" class="np-btn flex-1" type="button" onclick="saveGeoSource()">Save
+              URLs</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: BACKUP & CONFIG
+         ================================================================ -->
+    <div id="p-config" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">Backup &amp; config</h1>
+      </div>
+
+      <div class="ns-sec-lbl first">BACKUP &amp; RESTORE</div>
+      <div class="ns-panel">
+        <div class="meta mb-10">Export or restore all nodes, subscriptions, DNS, geo rules, and split tunneling rules.
+        </div>
+        <div class="row mb-10">
+          <button id="btnDownloadBackup" class="np-btn btn-blue" type="button" onclick="downloadBackup()">Download
+            Backup (.json)</button>
+          <button id="btnViewBackup" class="np-btn" type="button" onclick="viewBackupJSON()">View / Copy JSON</button>
+        </div>
+        <div class="field-lbl">Restore from Backup File (.json)</div>
+        <input id="restoreFileInput" class="nothing-proxy-file" type="file" accept=".json,application/json">
+        <div class="row mb-8">
+          <button id="btnRestoreBackup" class="np-btn btn-amber" type="button" onclick="restoreBackup()">Restore
+            Backup</button>
+          <button class="np-btn btn-sm" type="button" onclick="toggleBackupPaste()">Paste Backup JSON</button>
+        </div>
+        <div id="backupJsonWrap" class="hidden">
+          <textarea id="backupJsonBox" class="np-textarea textarea-lg"
+            placeholder="Backup JSON content will appear here when viewing, or paste backup JSON here to restore..."></textarea>
+        </div>
+      </div>
+
+      <details class="adv-fold">
+        <summary>Advanced: Base Xray Config (config.json)</summary>
+        <div class="adv-body">
+          <textarea id="cfgEditor" class="np-textarea"></textarea>
+          <div class="row">
+            <button class="np-btn btn-green" type="button" onclick="saveConfig()">Save &amp; Apply</button>
+            <button class="np-btn" type="button" onclick="loadConfig()">Reload</button>
+            <button id="btnResetCfgAsk" class="np-btn btn-red" type="button" onclick="askResetConfig(true)">Reset
+              Default</button>
+            <span id="confirmResetCfgWrap" class="row hidden">
+              <button class="np-btn btn-red" type="button" onclick="resetConfig()">Confirm Reset</button>
+              <button class="np-btn btn-sm" type="button" onclick="askResetConfig(false)">Cancel</button>
+            </span>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: RUNTIME LOGS
+         ================================================================ -->
+    <div id="p-logs" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">Runtime logs</h1>
+        <div class="row">
+          <button class="np-btn btn-blue btn-sm" type="button" onclick="downloadLogs()">Download</button>
+          <button class="np-btn btn-red btn-sm" type="button" onclick="clearLogs()">Clear</button>
+        </div>
+      </div>
+      <pre id="logBox" class="np-pre" style="max-height:calc(100vh - 200px)">Loading logs...</pre>
+    </div>
+
+    <!-- ================================================================
+         SUBPAGE: TETHERED CLIENTS
+         ================================================================ -->
+    <div id="p-clients" class="native-page ns-subpage hidden">
+      <div class="native-subpage-header">
+        <button class="icon-back-btn" type="button" onclick="showTab('settings')" aria-label="Back to Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <h1 class="ns-subpage-title">Tethered clients</h1>
+        <button class="np-btn btn-blue btn-sm" type="button" onclick="loadClients()">Refresh</button>
+      </div>
+
+      <div class="stat-grid" style="margin-bottom:12px">
+        <div class="stat-box"><b>Total</b><span id="clientsTotalCount">0</span></div>
+        <div class="stat-box"><b>Hotspot</b><span id="clientsHotspotCount">0</span></div>
+        <div class="stat-box"><b>USB</b><span id="clientsUsbCount">0</span></div>
+      </div>
+
+      <div class="seg-group" style="margin-bottom:12px">
+        <button id="clientFilter-all" class="seg-btn active" type="button" onclick="setClientFilter('all')">All</button>
+        <button id="clientFilter-hotspot" class="seg-btn" type="button" onclick="setClientFilter('hotspot')">Hotspot</button>
+        <button id="clientFilter-usb" class="seg-btn" type="button" onclick="setClientFilter('usb')">USB</button>
+      </div>
+
+      <div id="clientsList" class="m3-surface">
+        <div class="small" style="padding:12px">Scanning tethered interfaces...</div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         BOTTOM NAVIGATION
+         ================================================================ -->
+    <nav class="tabs">
+      <button class="tab active" id="t-status" type="button" onclick="showTab('status')">
+        <span class="tab-ico-wrap" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z" />
+          </svg>
+        </span>
+        Home
+      </button>
+
+      <button class="tab" id="t-nodes" type="button" onclick="showTab('nodes')">
+        <span class="tab-ico-wrap" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18" />
+          </svg>
+        </span>
+        Servers
+      </button>
+
+      <button class="tab" id="t-split" type="button" onclick="showTab('apps')">
+        <span class="tab-ico-wrap" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+        </span>
+        Split
+      </button>
+
+      <button class="tab" id="t-settings" type="button" onclick="showTab('settings')">
+        <span class="tab-ico-wrap" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </span>
+        Settings
+      </button>
+    </nav>
+
+  </div>
+
+  <div class="toast-float" id="toast"></div>
+
+  <!-- ================================================================
+       ADD APP PICKER MODAL (BOTTOM SHEET)
+       ================================================================ -->
+  <div id="appPickerModal" class="modal-bg sheet-backdrop hidden" onclick="if(event.target===this)closeAppPicker()">
+    <div class="modal-card picker-modal" role="dialog" aria-modal="true" aria-label="Select Apps">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="picker-head">
+        <div class="picker-head-copy">
+          <h2>Select Apps</h2>
+          <span id="pickerSubtitle">0 selected</span>
+        </div>
+        <button class="icon-back-btn" type="button" aria-label="Close picker" onclick="closeAppPicker()">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="app-search-wrap">
+        <svg class="search-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2">
+          <circle cx="11" cy="11" r="8" />
+          <path d="M21 21l-4.35-4.35" />
+        </svg>
+        <input id="pickerSearch" class="np-input" type="text" placeholder="Search app name, package, or UID..."
+          oninput="renderPickerApps()">
+        <button id="pickerSearchClear" class="search-clear hidden" type="button" onclick="clearPickerSearch()"
+          aria-label="Clear search">&times;</button>
+      </div>
+
+      <div class="picker-filter-bar">
+        <div class="picker-pills">
+          <button id="pickerFilter-all" type="button" class="picker-pill active"
+            onclick="setPickerFilter('all')">All (0)</button>
+          <button id="pickerFilter-selected" type="button" class="picker-pill"
+            onclick="setPickerFilter('selected')">Selected (0)</button>
+        </div>
+        <div class="picker-batch">
+          <button class="picker-link-btn" type="button" onclick="selectAllPickerDraft()">Select All</button>
+          <button class="picker-link-btn muted" type="button" onclick="clearPickerDraft()">Clear</button>
+        </div>
+      </div>
+
+      <div class="picker-scroll">
+        <div id="pickerAppList" class="ns-app-list picker-rows"></div>
+      </div>
+
+      <div class="picker-footer">
+        <button class="np-btn flex-1" type="button" onclick="closeAppPicker()">Cancel</button>
+        <button id="btnSavePicker" class="np-btn btn-green flex-2" type="button" onclick="saveAppPicker()">Apply (0)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       PING & SPEED TEST BOTTOM SHEET
+       ================================================================ -->
+  <div id="pingSheetModal" class="modal-bg sheet-backdrop hidden" onclick="if(event.target===this)closePingSheet()">
+    <div class="modal-card ns-sheet-modal" role="dialog" aria-modal="true" aria-label="Ping and speed test options">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="picker-head">
+        <div class="picker-head-copy">
+          <h2>Ping &amp; throughput test</h2>
+          <span>Choose real proxy delay, TCP latency, or download speed test</span>
+        </div>
+        <button class="icon-back-btn" type="button" aria-label="Close test sheet" onclick="closePingSheet()">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="ns-sheet-options">
+        <button type="button" class="ns-sheet-opt" onclick="closePingSheet(); pingAll(false, 'url')">
+          <div class="ns-sheet-opt-copy">
+            <div class="ns-sheet-opt-top">
+              <b>Real URL Delay Test</b>
+              <span class="ns-sheet-opt-tag">HTTP 204</span>
+            </div>
+            <span>Measures full proxy handshake + TLS RTT through each node.</span>
+          </div>
+          <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2.1">
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </button>
+
+        <button type="button" class="ns-sheet-opt" onclick="closePingSheet(); pingAll(false, 'tcp')">
+          <div class="ns-sheet-opt-copy">
+            <div class="ns-sheet-opt-top">
+              <b>TCP Handshake Ping All</b>
+              <span class="ns-sheet-opt-tag">Fast check</span>
+            </div>
+            <span>Checks raw TCP SYN/ACK reachability across every server.</span>
+          </div>
+          <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2.1">
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </button>
+
+        <button type="button" class="ns-sheet-opt" onclick="closePingSheet(); speedTestAll()">
+          <div class="ns-sheet-opt-copy">
+            <div class="ns-sheet-opt-top">
+              <b>Speed Test All Nodes</b>
+              <span class="ns-sheet-opt-tag">Mbps</span>
+            </div>
+            <span>Downloads a small benchmark payload through each node to measure throughput.</span>
+          </div>
+          <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2.1">
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </button>
+
+        <button type="button" class="ns-sheet-opt" onclick="closePingSheet(); pingAll(true, 'url')">
+          <div class="ns-sheet-opt-copy">
+            <div class="ns-sheet-opt-top">
+              <b>Select Fastest Reachable</b>
+              <span class="ns-sheet-opt-tag">Auto-switch</span>
+            </div>
+            <span>Runs URL delay across all nodes and switches to the lowest-latency server.</span>
+          </div>
+          <svg class="ns-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2.1">
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       BULK DELETE CONFIRMATION BOTTOM SHEET
+       ================================================================ -->
+  <div id="confirmDeleteNodesModal" class="modal-bg sheet-backdrop hidden"
+    onclick="if(event.target===this)closeConfirmDeleteNodes()">
+    <div class="modal-card ns-sheet-modal" role="dialog" aria-modal="true" aria-label="Confirm server deletion">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="picker-head">
+        <div class="picker-head-copy">
+          <h2 id="confirmDeleteNodesTitle">Delete servers?</h2>
+          <span id="confirmDeleteNodesDesc">Removes the selected servers from your list.</span>
+        </div>
+      </div>
+      <div class="picker-footer">
+        <button type="button" class="np-btn flex-1" onclick="closeConfirmDeleteNodes()">Cancel</button>
+        <button id="btnConfirmDeleteNodes" type="button" class="np-btn btn-red flex-2"
+          onclick="confirmBulkDeleteNodes()">Confirm Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       SETTINGS OPTION PICKER SHEET (ROUTING MODE / IPV6)
+       ================================================================ -->
+  <div id="pickerSheetModal" class="modal-bg sheet-backdrop hidden"
+    onclick="if(event.target===this)closePickerSheet()">
+    <div class="modal-card ns-sheet-modal" role="dialog" aria-modal="true" aria-label="Configuration options">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="picker-head">
+        <div class="picker-head-copy">
+          <h2 id="pickerSheetTitle">Options</h2>
+          <span id="pickerSheetSub">Choose an option</span>
+        </div>
+        <button class="icon-back-btn" type="button" aria-label="Close options" onclick="closePickerSheet()">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div id="pickerSheetOptions" class="ns-sheet-options"></div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       NODE EDIT MODAL
+       ================================================================ -->
+  <div id="nodeEditModal" class="modal-bg hidden" style="display:none"
+    onclick="if(event.target===this)closeEditNode()">
+    <div class="modal-card">
+      <div class="header mb-10">
+        <div id="editModalTitle" class="title">Edit Proxy Node</div>
+        <button class="icon-back-btn" type="button" aria-label="Close modal" onclick="closeEditNode()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <input type="hidden" id="editNodeId">
+      <input type="hidden" id="editNodeIsNew" value="0">
+
+      <div class="sub-tabs">
+        <div id="editTab-visual" class="sub-tab active" onclick="setEditTab('visual')">Visual Editor</div>
+        <div id="editTab-json" class="sub-tab" onclick="setEditTab('json')">Raw JSON</div>
+        <div id="editTab-uri" class="sub-tab" onclick="setEditTab('uri')">Share URI</div>
+      </div>
+
+      <div id="editModalErr" class="alert-warn hidden mb-8"></div>
+
+      <div id="editPaneVisual">
+        <div class="field-grid">
+          <div>
+            <div class="field-lbl">Node Name</div>
+            <input id="editNodeName" class="np-input" type="text" placeholder="Node Alias">
+          </div>
+          <div>
+            <div class="field-lbl">Protocol</div>
+            <select id="editNodeProtocol" class="np-select" onchange="onEditProtocolChange()">
+              <option value="vless">VLESS</option>
+              <option value="vmess">VMess</option>
+              <option value="trojan">Trojan</option>
+              <option value="shadowsocks">Shadowsocks</option>
+              <option value="hysteria2">Hysteria2</option>
+              <option value="wireguard">WireGuard</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-grid">
+          <div>
+            <div class="field-lbl">Server Address</div>
+            <input id="editNodeAddress" class="np-input" type="text" placeholder="example.com or 1.2.3.4">
+          </div>
+          <div>
+            <div class="field-lbl">Port</div>
+            <input id="editNodePort" class="np-input" type="number" min="1" max="65535" placeholder="443">
+          </div>
+        </div>
+
+        <div id="editSecAuth" class="section-box mb-8">
+          <div class="section-heading">Authentication</div>
+          <div id="editAuthUUIDRow">
+            <div class="field-lbl">UUID / User ID</div>
+            <input id="editNodeUUID" class="np-input" type="text"
+              placeholder="00000000-0000-0000-0000-000000000000">
+          </div>
+          <div id="editAuthVlessRow" class="field-grid">
+            <div>
+              <div class="field-lbl">Flow (XTLS)</div>
+              <select id="editNodeFlow" class="np-select">
+                <option value="">None</option>
+                <option value="xtls-rprx-vision">xtls-rprx-vision</option>
+                <option value="xtls-rprx-vision-udp443">xtls-rprx-vision-udp443</option>
+              </select>
+            </div>
+            <div>
+              <div class="field-lbl">VLESS Encryption</div>
+              <input id="editNodeVlessEncryption" class="np-input" type="text" placeholder="none">
+            </div>
+          </div>
+          <div id="editAuthVmessRow" class="field-grid hidden">
+            <div>
+              <div class="field-lbl">Alter ID</div>
+              <input id="editNodeAlterId" class="np-input" type="number" min="0" value="0">
+            </div>
+            <div>
+              <div class="field-lbl">VMess Security</div>
+              <select id="editNodeVmessSecurity" class="np-select">
+                <option value="auto">auto</option>
+                <option value="aes-128-gcm">aes-128-gcm</option>
+                <option value="chacha20-poly1305">chacha20-poly1305</option>
+                <option value="none">none</option>
+                <option value="zero">zero</option>
+              </select>
+            </div>
+          </div>
+          <div id="editAuthSSMethodRow" class="hidden">
+            <div class="field-lbl">Encryption Method</div>
+            <select id="editNodeSSMethod" class="np-select">
+              <option value="aes-256-gcm">aes-256-gcm</option>
+              <option value="aes-128-gcm">aes-128-gcm</option>
+              <option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option>
+              <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm</option>
+              <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm</option>
+              <option value="2022-blake3-chacha20-poly1305">2022-blake3-chacha20-poly1305</option>
+              <option value="none">none</option>
+            </select>
+          </div>
+          <div id="editAuthPasswordRow" class="hidden">
+            <div class="field-lbl" id="editPasswordLbl">Password</div>
+            <input id="editNodePassword" class="np-input" type="text" placeholder="Password / Auth secret">
+          </div>
+          <div id="editAuthHyRow" class="hidden">
+            <div class="field-grid">
+              <div>
+                <div class="field-lbl">Up Bandwidth</div>
+                <input id="editNodeHyUp" class="np-input" type="text" placeholder="e.g. 50 mbps">
+              </div>
+              <div>
+                <div class="field-lbl">Down Bandwidth</div>
+                <input id="editNodeHyDown" class="np-input" type="text" placeholder="e.g. 100 mbps">
+              </div>
+            </div>
+            <div class="field-grid">
+              <div>
+                <div class="field-lbl">Obfs Type</div>
+                <select id="editNodeHyObfsType" class="np-select">
+                  <option value="">None</option>
+                  <option value="salamander">salamander</option>
+                </select>
+              </div>
+              <div>
+                <div class="field-lbl">Obfs Password</div>
+                <input id="editNodeHyObfsPass" class="np-input" type="text" placeholder="Optional obfs password">
+              </div>
+            </div>
+          </div>
+          <div id="editAuthWgRow" class="hidden">
+            <div class="field-lbl">Client Private Key (secretKey)</div>
+            <input id="editNodeWgSecretKey" class="np-input" type="text" placeholder="Base64 or hex private key">
+            <div class="field-lbl">Peer Public Key (publicKey)</div>
+            <input id="editNodeWgPublicKey" class="np-input" type="text" placeholder="Base64 or hex peer public key">
+            <div class="field-lbl">Local Interface Addresses (comma-separated CIDRs)</div>
+            <input id="editNodeWgAddress" class="np-input" type="text"
+              placeholder="172.16.0.2/32, 2606:4700:110::2/128">
+            <div class="field-grid">
+              <div>
+                <div class="field-lbl">Pre-Shared Key (optional)</div>
+                <input id="editNodeWgPSK" class="np-input" type="text" placeholder="Optional PSK">
+              </div>
+              <div>
+                <div class="field-lbl">Reserved Bytes (optional)</div>
+                <input id="editNodeWgReserved" class="np-input" type="text" placeholder="e.g. 0,0,0 or 12,34,56">
+              </div>
+            </div>
+            <div class="field-grid">
+              <div>
+                <div class="field-lbl">MTU</div>
+                <input id="editNodeWgMTU" class="np-input" type="number" min="576" max="9000"
+                  placeholder="1280 or 1420">
+              </div>
+              <div>
+                <div class="field-lbl">KeepAlive (sec, optional)</div>
+                <input id="editNodeWgKeepAlive" class="np-input" type="number" min="0" max="3600" placeholder="25">
+              </div>
+            </div>
+            <div class="field-lbl">Allowed IPs (comma-separated, optional)</div>
+            <input id="editNodeWgAllowedIPs" class="np-input" type="text" placeholder="0.0.0.0/0, ::/0">
+            <label class="chk-inline"><input id="editNodeWgNoKernelTun" type="checkbox" checked> <span>Use Userspace
+                Netstack (noKernelTun - recommended on Android)</span></label>
+          </div>
+        </div>
+
+        <div id="editSecTransport" class="section-box mb-8">
+          <div class="section-heading">Transport</div>
+          <div class="field-lbl">Network</div>
+          <select id="editNodeNetwork" class="np-select" onchange="onEditNetworkChange()">
+            <option value="tcp">TCP / RAW</option>
+            <option value="ws">WebSocket (ws)</option>
+            <option value="xhttp">XHTTP / SplitHTTP</option>
+            <option value="httpupgrade">HTTPUpgrade</option>
+            <option value="grpc">gRPC</option>
+            <option value="kcp">mKCP</option>
+          </select>
+
+          <div id="editTransTcp" class="hidden">
+            <div class="field-lbl">TCP Header Type</div>
+            <select id="editNodeTcpHeaderType" class="np-select" onchange="onEditNetworkChange()">
+              <option value="none">None</option>
+              <option value="http">HTTP</option>
+            </select>
+          </div>
+          <div id="editTransHostPath" class="field-grid hidden">
+            <div>
+              <div class="field-lbl">Host Header</div>
+              <input id="editNodeHost" class="np-input" type="text" placeholder="example.com">
+            </div>
+            <div>
+              <div class="field-lbl">Path</div>
+              <input id="editNodePath" class="np-input" type="text" placeholder="/">
+            </div>
+          </div>
+          <div id="editTransXhttp" class="hidden">
+            <div class="field-lbl">XHTTP Mode</div>
+            <select id="editNodeXhttpMode" class="np-select">
+              <option value="">auto (default)</option>
+              <option value="auto">auto</option>
+              <option value="packet-up">packet-up</option>
+              <option value="stream-up">stream-up</option>
+              <option value="stream-one">stream-one</option>
+            </select>
+          </div>
+          <div id="editTransGrpc" class="hidden">
+            <div class="field-grid">
+              <div>
+                <div class="field-lbl">Service Name</div>
+                <input id="editNodeGrpcService" class="np-input" type="text" placeholder="grpcService">
+              </div>
+              <div>
+                <div class="field-lbl">Authority</div>
+                <input id="editNodeGrpcAuthority" class="np-input" type="text" placeholder="Optional authority">
+              </div>
+            </div>
+            <label class="chk-inline"><input id="editNodeGrpcMulti" type="checkbox"> <span>gRPC Multi
+                Mode</span></label>
+          </div>
+          <div id="editTransKcp" class="field-grid hidden">
+            <div>
+              <div class="field-lbl">KCP Header Type</div>
+              <select id="editNodeKcpHeader" class="np-select">
+                <option value="none">none</option>
+                <option value="srtp">srtp</option>
+                <option value="utp">utp</option>
+                <option value="wechat-video">wechat-video</option>
+                <option value="dtls">dtls</option>
+                <option value="wireguard">wireguard</option>
+                <option value="dns">dns</option>
+              </select>
+            </div>
+            <div>
+              <div class="field-lbl">KCP Seed</div>
+              <input id="editNodeKcpSeed" class="np-input" type="text" placeholder="Optional seed">
+            </div>
+          </div>
+        </div>
+
+        <div class="section-box mb-8">
+          <div class="field-lbl">Outbound Domain Strategy (sockopt)</div>
+          <select id="editNodeDomainStrategy" class="np-select" style="margin-bottom:0">
+            <option value="">Auto (Default)</option>
+            <option value="AsIs">AsIs</option>
+            <option value="UseIP">UseIP (IPv4 &amp; IPv6)</option>
+            <option value="UseIPv4">UseIPv4</option>
+            <option value="UseIPv6">UseIPv6</option>
+          </select>
+        </div>
+
+        <div id="editSecSecurity" class="section-box mb-8">
+          <div class="section-heading">Stream Security</div>
+          <div id="editSecTypeRow">
+            <div class="field-lbl">Security Layer</div>
+            <select id="editNodeSecurity" class="np-select" onchange="onEditSecurityChange()">
+              <option value="none">None (Plain)</option>
+              <option value="tls">TLS</option>
+              <option value="reality">REALITY</option>
+            </select>
+          </div>
+
+          <div id="editSecFields" class="hidden">
+            <div class="field-grid">
+              <div>
+                <div class="field-lbl">SNI / Server Name</div>
+                <input id="editNodeSNI" class="np-input" type="text" placeholder="serverName / SNI">
+              </div>
+              <div>
+                <div class="field-lbl">uTLS Fingerprint</div>
+                <select id="editNodeFP" class="np-select">
+                  <option value="">Default</option>
+                  <option value="chrome">chrome</option>
+                  <option value="firefox">firefox</option>
+                  <option value="safari">safari</option>
+                  <option value="ios">ios</option>
+                  <option value="android">android</option>
+                  <option value="edge">edge</option>
+                  <option value="360">360</option>
+                  <option value="qq">qq</option>
+                  <option value="random">random</option>
+                  <option value="randomized">randomized</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="editSecTlsOnly" class="hidden">
+              <div class="field-grid">
+                <div>
+                  <div class="field-lbl">ALPN (comma-separated)</div>
+                  <input id="editNodeALPN" class="np-input" type="text" placeholder="h2,http/1.1 or h3">
+                </div>
+                <div>
+                  <div class="field-lbl">Pinned Cert SHA256</div>
+                  <input id="editNodePinnedSha256" class="np-input" type="text" placeholder="Optional SHA256">
+                </div>
+              </div>
+              <label class="chk-inline"><input id="editNodeAllowInsecure" type="checkbox"> <span>Allow Insecure TLS
+                  (skip certificate verification)</span></label>
+            </div>
+
+            <div id="editSecRealityOnly" class="hidden">
+              <div class="field-lbl">Reality Public Key (pbk)</div>
+              <input id="editNodeRealityPBK" class="np-input" type="text" placeholder="Public Key">
+              <div class="field-grid">
+                <div>
+                  <div class="field-lbl">Short ID (sid)</div>
+                  <input id="editNodeRealitySID" class="np-input" type="text" placeholder="Optional shortId">
+                </div>
+                <div>
+                  <div class="field-lbl">SpiderX (spx)</div>
+                  <input id="editNodeRealitySPX" class="np-input" type="text" placeholder="/">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="editPaneJson" class="hidden">
+        <div class="field-lbl">Raw Xray Outbound JSON</div>
+        <textarea id="editNodeRawJSON" class="np-textarea textarea-raw"></textarea>
+        <div class="row mb-8">
+          <button class="np-btn btn-sm" type="button" onclick="formatEditRawJSON()">Format JSON</button>
+        </div>
+      </div>
+
+      <div id="editPaneUri" class="hidden">
+        <div class="field-lbl">Import / Replace from Share URI, WireGuard .conf, or JSON</div>
+        <textarea id="editNodeURI" class="np-textarea textarea-md"
+          placeholder="vless://... | trojan://... | vmess://... | ss://... | hy2://... | wireguard://... | [Interface] ..."></textarea>
+        <div class="row mb-12">
+          <button class="np-btn btn-blue btn-sm" type="button" onclick="loadEditURIIntoForm()">Parse URI into
+            Editor</button>
+        </div>
+        <div class="field-lbl">Export Share URI</div>
+        <input id="editNodeExportURI" class="np-input" type="text" readonly placeholder="Click Generate URI below">
+        <div class="row mb-8">
+          <button class="np-btn btn-sm" type="button" onclick="generateExportURI()">Generate URI</button>
+          <button class="np-btn btn-blue btn-sm" type="button" onclick="copyExportURI()">Copy URI</button>
+        </div>
+      </div>
+
+      <div class="row modal-footer mt-10">
+        <button id="btnSaveEditNode" class="np-btn btn-green modal-save-btn" type="button"
+          onclick="saveEditNode()">Save Changes</button>
+        <button id="btnDuplicateNode" class="np-btn btn-blue" type="button"
+          onclick="duplicateEditNode()">Duplicate</button>
+        <button class="np-btn" type="button" onclick="closeEditNode()">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+  <script>
+    (function () {
+      function $(id) { return document.getElementById(id); }
+      var badge = $("statusBadge"), body = document.body, startKey = "pw_up_start";
+      var hist = { rx: [], tx: [] }, MAXPTS = 30;
+
+      function toBps(t) {
+        var m = /([\d.]+)\s*([KMGT]?)i?B\/s/i.exec(t || "");
+        if (!m) { return 0; }
+        var p = { "": 0, K: 1, M: 2, G: 3, T: 4 }[m[2].toUpperCase()];
+        return parseFloat(m[1]) * Math.pow(1024, p);
+      }
+      function speedHtml(t) {
+        var m = /([\d.]+)\s*([A-Za-z]+\/s)/.exec(t || "");
+        return m ? (m[1] + " <em>" + m[2] + "</em>") : "0 <em>B/s</em>";
+      }
+      function draw(key, ids) {
+        var h = hist[key], max = Math.max.apply(null, h.concat([1])), n = h.length, d = "";
+        if (n < 2) { return; }
+        var startX = 160 - ((n - 1) / (MAXPTS - 1)) * 160;
+        for (var i = 0; i < n; i++) {
+          var x = (i / (MAXPTS - 1)) * 160 + startX;
+          var y = 24 - (h[i] / max) * 20;
+          d += (i ? " L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+        }
+        $(ids + "Line").setAttribute("d", d);
+        $(ids + "Fill").setAttribute("d", d + " V26 H" + startX.toFixed(1) + " Z");
+      }
+      function syncSpeed(srcId, dstId, key, ids) {
+        var el = $(srcId);
+        if (!el) return;
+        var t = el.textContent;
+        $(dstId).innerHTML = speedHtml(t);
+        hist[key].push(toBps(t)); if (hist[key].length > MAXPTS) { hist[key].shift(); }
+        draw(key, ids);
+      }
+      function mirrorTotal(srcId, dstId) {
+        var el = $(srcId);
+        if (!el) return;
+        $(dstId).textContent = (el.textContent || "").replace(/^Total:\s*/i, "") + " total";
+      }
+
+      function syncState() {
+        var txt = (badge.textContent || "").trim().toUpperCase();
+        var st = txt === "RUNNING" ? "on" : (txt === "STOPPED" ? "off" : "wait");
+        body.setAttribute("data-state", st);
+
+        var lbl = $("heroLabel");
+        if (lbl) {
+          var probing = !!window.nothingProxyProbing;
+          var pState = window.nothingProxyProbeState || "untested";
+          var heroText = "CHECKING";
+          var toneCls = "";
+          if (probing) {
+            heroText = "PROBING...";
+            toneCls = "is-warn";
+          } else if (st === "off") {
+            heroText = "STANDBY";
+          } else if (st === "on") {
+            if (pState === "no_internet") {
+              heroText = "NO INTERNET";
+              toneCls = "is-warn";
+            } else if (pState === "failed") {
+              heroText = "TUNNEL FAILED";
+              toneCls = "is-err";
+            } else if (pState === "untested") {
+              heroText = "UNTESTED";
+              toneCls = "is-warn";
+            } else {
+              heroText = "CONNECTED";
+            }
+          }
+          lbl.textContent = heroText;
+          lbl.className = toneCls ? ("hero-label " + toneCls) : "hero-label";
+        }
+
+        var btn = $("heroBtn");
+        if (btn) {
+          btn.innerHTML = (st === "on" ? '<span class="cta-dot" aria-hidden="true"></span><span>Disconnect</span>' : '<span>Connect</span>');
+          btn.className = st === "on" ? "cta cta-stop" : "cta cta-go";
+        }
+
+        try {
+          if (st === "on" && !localStorage.getItem(startKey)) { localStorage.setItem(startKey, String(Date.now())); }
+          if (st === "off") { localStorage.removeItem(startKey); }
+        } catch (e) { }
+        tickUptime();
+      }
+      window.syncHeroBannerState = syncState;
+
+      function pad(n) { return (n < 10 ? "0" : "") + n; }
+      function tickUptime() {
+        var el = $("heroUptime"), s = null;
+        if (!el) return;
+        try { s = localStorage.getItem(startKey); } catch (e) { }
+        if (body.getAttribute("data-state") !== "on" || !s) { el.textContent = "00:00:00"; return; }
+        var sec = Math.max(0, Math.floor((Date.now() - parseInt(s, 10)) / 1000));
+        el.textContent = pad(Math.floor(sec / 3600)) + ":" + pad(Math.floor(sec / 60) % 60) + ":" + pad(sec % 60);
+      }
+      setInterval(tickUptime, 1000);
+
+      function syncNode() {
+        var el = $("statCardActiveNode");
+        if (!el) return;
+        var t = (el.textContent || "").trim();
+        var none = !t || /no proxy node/i.test(t);
+        var parts = t.split(/\s*\u2022\s*/);
+        var name = none ? "Select a Server" : parts[0];
+        $("heroNode").textContent = name;
+        $("heroNode").className = none ? "server-pick-name is-empty" : "server-pick-name";
+        var cc = none ? "--" : ((/\b([A-Z]{2})\b/.exec(name) || [])[1] || name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
+        $("heroCC").textContent = cc;
+        var latPart = (!none && parts[3]) ? parts[3].replace(/^Latency:\s*/i, "").trim() : "--";
+        $("heroLat").textContent = latPart || "--";
+      }
+      function syncBat() {
+        var t = ($("statCardBattery").textContent || "").trim();
+        $("heroBat").textContent = t || "--";
+      }
+
+      var all = { childList: true, characterData: true, subtree: true, attributes: true };
+      function watch(id, fn) { var n = $(id); if (n) new MutationObserver(fn).observe(n, all); }
+      watch("statusBadge", syncState);
+      watch("statCardActiveNode", syncNode);
+      watch("statCardNetIn", function () { syncSpeed("statCardNetIn", "heroRx", "rx", "sparkRx"); });
+      watch("statCardNetOut", function () { syncSpeed("statCardNetOut", "heroTx", "tx", "sparkTx"); });
+      watch("statCardNetInTotal", function () { mirrorTotal("statCardNetInTotal", "heroRxTotal"); });
+      watch("statCardNetOutTotal", function () { mirrorTotal("statCardNetOutTotal", "heroTxTotal"); });
+      watch("statCardBattery", syncBat);
+      syncState(); syncNode(); syncBat();
+
+      window.heroToggle = function () {
+        var on = body.getAttribute("data-state") === "on";
+        var b = $("heroBtn");
+        b.disabled = true;
+        b.textContent = on ? "Stopping\u2026" : "Connecting\u2026";
+        ctrl(on ? "stop" : "start");
+        setTimeout(function () { b.disabled = false; }, 1600);
+      };
+    })();
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,162 @@
+name: Build & Release Nothing Proxy (Magisk / KernelSU Module)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      xray_version:
+        description: 'Optional Xray-core tag (leave empty for latest)'
+        required: false
+        default: ''
+      module_version:
+        description: 'Optional module version (e.g. v1.0.0, leave empty to auto-derive from tag/branch)'
+        required: false
+        default: ''
+      module_version_code:
+        description: 'Optional module versionCode (e.g. 100, leave empty to auto-derive)'
+        required: false
+        default: ''
+      geo_source:
+        description: 'Bundled Geo rules source (chocolate4u, fdeghy, or loyalsoldier)'
+        required: false
+        default: 'chocolate4u'
+        type: choice
+        options:
+          - chocolate4u
+          - fdeghy
+          - loyalsoldier
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Resolve latest Xray-core release tag
+        id: xray
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VER: ${{ github.event.inputs.xray_version }}
+        run: |
+          if [ -n "$INPUT_VER" ]; then
+            TAG="$INPUT_VER"
+          else
+            TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=1" \
+              | jq -r '.[0].tag_name // empty')
+          fi
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            TAG="v26.11.9"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved Xray-core tag: $TAG"
+
+      - name: Build Magisk ZIP packages (Universal + ARM64 + ARMv7)
+        env:
+          XRAY_VER: ${{ steps.xray.outputs.tag }}
+          INPUT_MOD_VER: ${{ github.event.inputs.module_version }}
+          INPUT_MOD_CODE: ${{ github.event.inputs.module_version_code }}
+          GEO_SOURCE: ${{ github.event.inputs.geo_source || 'chocolate4u' }}
+        run: |
+          if [ -n "$INPUT_MOD_VER" ]; then
+            MOD_VER="$INPUT_MOD_VER"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            MOD_VER="${GITHUB_REF_NAME}"
+          else
+            MOD_VER="v1.0.0-${XRAY_VER}"
+          fi
+
+          if [ -n "$INPUT_MOD_CODE" ]; then
+            MOD_CODE="$INPUT_MOD_CODE"
+          elif [[ "${MOD_VER}" =~ ^v?([0-9]+)\.([0-9]+)(\.([0-9]+))? ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[4]:-0}"
+            MOD_CODE=$(( 10#$MAJOR * 100 + 10#$MINOR * 10 + 10#$PATCH ))
+          else
+            MOD_CODE=$(grep -E '^versionCode=' module/module.prop | cut -d= -f2 || echo 100)
+          fi
+
+          echo "MOD_VER=${MOD_VER}" >> "$GITHUB_ENV"
+          echo "MOD_CODE=${MOD_CODE}" >> "$GITHUB_ENV"
+          echo "GEO_SOURCE=${GEO_SOURCE}" >> "$GITHUB_ENV"
+          echo "Building module version: ${MOD_VER} (versionCode: ${MOD_CODE})..."
+          chmod +x build.sh
+          ./build.sh "${MOD_VER}" "${MOD_CODE}" "${XRAY_VER}" all "${GEO_SOURCE}"
+          ls -lh "nothing-proxy-${MOD_VER}-"*.zip
+
+      - name: Generate Release Notes from Commits
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (github.event.inputs.module_version != '' && github.event.inputs.module_version || format('xray-{0}', steps.xray.outputs.tag)) }}
+          XRAY_VER: ${{ steps.xray.outputs.tag }}
+          NOTES_FILE: ${{ runner.temp }}/release_notes.md
+        run: |
+          git fetch --tags --force --quiet || true
+
+          MATCH_ARGS=()
+          if [[ "${RELEASE_TAG}" == v* ]]; then
+            MATCH_ARGS=(--match 'v*')
+          fi
+          PREV_TAG=$(git describe --tags --abbrev=0 "${MATCH_ARGS[@]}" --exclude "${RELEASE_TAG}" HEAD 2>/dev/null || true)
+          if [ -n "${PREV_TAG}" ] && [ "$(git rev-parse "${PREV_TAG}^{}")" = "$(git rev-parse HEAD)" ]; then
+            PREV_TAG=$(git describe --tags --abbrev=0 "${MATCH_ARGS[@]}" --exclude "${RELEASE_TAG}" HEAD^ 2>/dev/null || true)
+          fi
+
+          if [ -n "${PREV_TAG}" ]; then
+            COMMITS=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)" || true)
+            if [ -z "${COMMITS}" ]; then
+              COMMITS=$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s (\`%h\`)" || true)
+            fi
+            RANGE_HEADER="### Changes (${PREV_TAG} → ${RELEASE_TAG})"
+          else
+            COMMITS=$(git log -n 50 --no-merges --pretty=format:"- %s (\`%h\`)" HEAD || true)
+            RANGE_HEADER="### Changes (${RELEASE_TAG})"
+          fi
+
+          if [ -z "${COMMITS}" ]; then
+            COMMITS="- Rebuild release at \`$(git rev-parse --short HEAD)\`"
+          fi
+
+          {
+            echo "### Build Details"
+            echo "- **Module Version:** \`${MOD_VER}\` (\`versionCode: ${MOD_CODE}\`)"
+            echo "- **Xray-core:** \`${XRAY_VER}\`"
+            echo "- **Bundled Geo Source:** \`${GEO_SOURCE}\`"
+            echo ""
+            echo "${RANGE_HEADER}"
+            echo "${COMMITS}"
+          } > "${NOTES_FILE}"
+
+          echo "NOTES_FILE=${NOTES_FILE}" >> "$GITHUB_ENV"
+          cat "${NOTES_FILE}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (github.event.inputs.module_version != '' && github.event.inputs.module_version || format('xray-{0}', steps.xray.outputs.tag)) }}
+          name: Nothing Proxy ${{ env.MOD_VER }} (Xray ${{ steps.xray.outputs.tag }})
+          body_path: ${{ env.NOTES_FILE }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            nothing-proxy-${{ env.MOD_VER }}-universal.zip
+            nothing-proxy-${{ env.MOD_VER }}-universal.zip.sha256
+            nothing-proxy-${{ env.MOD_VER }}-arm64-v8a.zip
+            nothing-proxy-${{ env.MOD_VER }}-arm64-v8a.zip.sha256
+            nothing-proxy-${{ env.MOD_VER }}-armeabi-v7a.zip
+            nothing-proxy-${{ env.MOD_VER }}-armeabi-v7a.zip.sha256

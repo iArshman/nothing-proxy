@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Nothing Proxy</title>
+<style>
+  :root { color-scheme: dark; --bg:#000000; --fg:#f4f4f5; --muted:#a1a1aa; --btn:#f4f4f5; --btn-fg:#09090b; --accent:#d71921; }
+  html, body { height:100%; margin:0; }
+  body { display:flex; flex-direction:column; align-items:center; justify-content:center;
+         gap:12px; background:var(--bg); color:var(--fg); font-family:system-ui,-apple-system,sans-serif; text-align:center; padding:24px; }
+  h2 { margin:0; font-size:22px; font-weight:700; letter-spacing:0.06em; }
+  p { margin:0; color:var(--muted); font-size:14px; line-height:1.5; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--accent); margin-bottom:4px; }
+  #hint { display:none; }
+  a.btn { display:inline-block; margin-top:14px; padding:11px 22px; border-radius:999px; font-weight:700;
+          background:var(--btn); color:var(--btn-fg); text-decoration:none; }
+</style>
+</head>
+<body>
+  <div class="dot" aria-hidden="true"></div>
+  <h2>NOTHING PROXY</h2>
+  <p>Opening dashboard...</p>
+  <div id="hint">
+    <p>If nothing opens, the Nothing Proxy service may be stopped.<br>
+       Press the Action button on the module to start it.</p>
+    <a class="btn" href="http://127.0.0.1:9090">Open Dashboard</a>
+  </div>
+<script>
+  var URL = "http://127.0.0.1:9090/";
+  setTimeout(function () { document.getElementById("hint").style.display = "block"; }, 2500);
+  window.location.replace(URL);
+</script>
+</body>
+</html>

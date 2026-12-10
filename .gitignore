@@ -1,0 +1,17 @@
+# Build and distribution artifacts
+dist/
+tmp_dl/
+tmp_ext/
+.cache/
+*.zip
+*.sha256
+
+# Binaries
+nothing-proxy
+*.exe
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
