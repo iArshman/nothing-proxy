@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -210,7 +211,50 @@ func SanitizePanelState(st *PanelState) {
 		if st.Nodes[i].Outbound != nil {
 			protocol.SyncNodeProfileFromOutbound(&st.Nodes[i])
 		}
+		st.Nodes[i].ProtocolTier = domain.ProtocolTierForNode(st.Nodes[i])
 	}
+
+	if st.FavoriteKeys == nil {
+		st.FavoriteKeys = []string{}
+	}
+	favSet := make(map[string]bool)
+	for _, k := range st.FavoriteKeys {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k != "" {
+			favSet[k] = true
+		}
+	}
+	for i := range st.Nodes {
+		k := domain.FavoriteKey(st.Nodes[i])
+		if k != "" {
+			if st.Nodes[i].Favorite {
+				favSet[k] = true
+			} else if favSet[k] {
+				st.Nodes[i].Favorite = true
+			}
+		}
+	}
+	normFavs := make([]string, 0, len(favSet))
+	for k := range favSet {
+		normFavs = append(normFavs, k)
+	}
+	sort.Strings(normFavs)
+	st.FavoriteKeys = normFavs
+
+	if st.BypassIPs == nil {
+		st.BypassIPs = []string{}
+	}
+	cleanBypassIPs := make([]string, 0, len(st.BypassIPs))
+	seenBypassIPs := make(map[string]bool)
+	for _, ip := range st.BypassIPs {
+		ip = strings.TrimSpace(ip)
+		if ip != "" && !seenBypassIPs[ip] {
+			seenBypassIPs[ip] = true
+			cleanBypassIPs = append(cleanBypassIPs, ip)
+		}
+	}
+	st.BypassIPs = cleanBypassIPs
+
 	latestSubUpdate := ""
 	for i := range st.Subscriptions {
 		st.Subscriptions[i].NodeCount = subCountMap[st.Subscriptions[i].ID]
@@ -356,6 +400,8 @@ func ClonePanelState(st PanelState) PanelState {
 	out.Geo.ProxyIPs = domain.CloneStringSlice(st.Geo.ProxyIPs)
 	out.Geo.BlockDomains = domain.CloneStringSlice(st.Geo.BlockDomains)
 	out.Geo.BlockIPs = domain.CloneStringSlice(st.Geo.BlockIPs)
+	out.FavoriteKeys = domain.CloneStringSlice(st.FavoriteKeys)
+	out.BypassIPs = domain.CloneStringSlice(st.BypassIPs)
 	if st.Nodes != nil {
 		out.Nodes = make([]NodeProfile, len(st.Nodes))
 		for i, n := range st.Nodes {

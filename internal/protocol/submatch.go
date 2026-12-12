@@ -68,6 +68,7 @@ func MatchUpdatedSubNodes(oldSubNodes, newNodes []domain.NodeProfile) []domain.N
 		matchedNew[newIdx] = true
 		usedOld[oldIdx] = true
 		newNodes[newIdx].ID = oldSubNodes[oldIdx].ID
+		newNodes[newIdx].Favorite = oldSubNodes[oldIdx].Favorite
 		if newNodes[newIdx].Protocol == oldSubNodes[oldIdx].Protocol &&
 			newNodes[newIdx].Address == oldSubNodes[oldIdx].Address &&
 			newNodes[newIdx].Port == oldSubNodes[oldIdx].Port {

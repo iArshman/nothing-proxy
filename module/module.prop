@@ -1,7 +1,7 @@
 id=nothing-proxy
 name=Nothing Proxy
-version=v1.1.0
-versionCode=110
+version=v1.2.0
+versionCode=120
 author=iArshman
 description=Transparent Xray proxy gateway (TPROXY/REDIRECT/TUN) for Wi-Fi, hotspot & tethering with a full app-style Web UI (Android 6-16, ARMv7/ARM64/x86_64).
 updateJson=https://github.com/iArshman/nothing-proxy/releases/latest/download/update.json

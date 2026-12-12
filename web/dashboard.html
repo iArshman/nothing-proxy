@@ -1080,6 +1080,36 @@
         </div>
       </div>
 
+      <div class="probe-head-row">
+        <div class="ns-sec-lbl" style="padding:0">USAGE HISTORY &amp; SESSIONS</div>
+        <button id="btnClearUsage" class="np-btn btn-red btn-sm" type="button" onclick="clearUsageHistory()">Clear History</button>
+      </div>
+      <div class="ns-panel">
+        <div id="usageSummaryCards" class="usage-summary-grid">
+          <div class="usage-sum-card">
+            <div class="stat-lbl">Today</div>
+            <div class="usage-sum-val" id="usageTodayVal">--</div>
+            <div class="node-meta-mono" id="usageTodaySplit">↓ -- · ↑ --</div>
+          </div>
+          <div class="usage-sum-card">
+            <div class="stat-lbl">7 Days</div>
+            <div class="usage-sum-val" id="usageWeekVal">--</div>
+            <div class="node-meta-mono" id="usageWeekSplit">↓ -- · ↑ --</div>
+          </div>
+          <div class="usage-sum-card">
+            <div class="stat-lbl">30 Days</div>
+            <div class="usage-sum-val" id="usageMonthVal">--</div>
+            <div class="node-meta-mono" id="usageMonthSplit">↓ -- · ↑ --</div>
+          </div>
+        </div>
+        <div class="usage-chart-lbl">Last 14 Days Traffic</div>
+        <div id="usageChartBars" class="usage-chart-bars"></div>
+        <div class="usage-chart-lbl" style="margin-top:14px">Recent Sessions</div>
+        <div id="usageSessionList" class="usage-session-list">
+          <div class="node-meta-mono">Loading usage history...</div>
+        </div>
+      </div>
+
       <button class="np-btn btn-full" type="button" onclick="runGmsFix()">Flush Vendor GMS Firewall Chains Now</button>
     </div>
 
@@ -1378,6 +1408,10 @@
       <div class="native-page-sub" style="margin-top:-2px">Direct DNS resolves server domains and local bypasses; Remote
         DNS handles proxied traffic.</div>
 
+      <div id="privateDnsWarn" class="alert-warn hidden">
+        <b>Android Private DNS Conflict:</b> <span id="privateDnsWarnText">Strict Private DNS is enabled on Android and may bypass Nothing Proxy DNS rules.</span>
+      </div>
+
       <div class="ns-list">
         <label class="ns-row">
           <span class="ns-ico ns-ico-guard" aria-hidden="true">
@@ -1398,7 +1432,17 @@
         </label>
       </div>
 
-      <div class="ns-sec-lbl first">REMOTE DNS (PROXIED)</div>
+      <div class="ns-sec-lbl first">NETSHIELD DNS SHIELD PRESETS</div>
+      <div class="ns-panel">
+        <div class="meta mb-8">1-tap AdGuard DoH &amp; blocklist presets for ad blocking or family protection.</div>
+        <div id="netshieldSeg" class="seg">
+          <button id="netshieldOffBtn" type="button" class="active" onclick="applyNetShield('off')">Off</button>
+          <button id="netshieldAdsBtn" type="button" onclick="applyNetShield('ads')">Block Ads</button>
+          <button id="netshieldFamilyBtn" type="button" onclick="applyNetShield('family')">Family Safe</button>
+        </div>
+      </div>
+
+      <div class="ns-sec-lbl">REMOTE DNS (PROXIED)</div>
       <div class="ns-panel">
         <input id="dnsRemoteInput" class="np-input" type="text" placeholder="tcp://1.1.1.1"
           oninput="syncDNSChips()">
@@ -1563,6 +1607,15 @@
           </div>
         </div>
       </details>
+
+      <div class="ns-sec-lbl">SPLIT IP / CIDR BYPASS (ALWAYS DIRECT)</div>
+      <div class="ns-panel">
+        <div class="meta mb-8">Specify LAN ranges, banking subnets, or server IPs to bypass proxy directly in rule &amp; global modes (one CIDR/IP per line).</div>
+        <textarea id="bypassIpsInput" class="np-textarea textarea-sm" placeholder="192.168.1.0/24&#10;10.0.0.0/8&#10;172.16.0.0/12"></textarea>
+        <div class="row">
+          <button id="btnSaveBypassIps" class="np-btn btn-blue btn-sm" type="button" onclick="saveBypassIPs()">Save Bypass IPs</button>
+        </div>
+      </div>
 
       <button class="np-btn btn-green btn-full" type="button" onclick="saveGeo()">Save &amp; Apply Geo Rules</button>
 
@@ -2330,6 +2383,7 @@
         <div class="row mb-8">
           <button class="np-btn btn-sm" type="button" onclick="generateExportURI()">Generate URI</button>
           <button class="np-btn btn-blue btn-sm" type="button" onclick="copyExportURI()">Copy URI</button>
+          <button id="btnShowEditQr" class="np-btn btn-sm" type="button" onclick="openEditNodeQrModal()">Show QR</button>
         </div>
       </div>
 
@@ -2339,6 +2393,30 @@
         <button id="btnDuplicateNode" class="np-btn btn-blue" type="button"
           onclick="duplicateEditNode()">Duplicate</button>
         <button class="np-btn" type="button" onclick="closeEditNode()">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       OFFLINE QR CODE SHARE MODAL
+       ================================================================ -->
+  <div id="qrModal" class="modal-bg hidden" style="display:none" onclick="if(event.target===this)closeQrModal()">
+    <div class="modal-card qr-modal-card">
+      <div class="header mb-10">
+        <div id="qrModalTitle" class="title">Share Server QR</div>
+        <button class="icon-back-btn" type="button" aria-label="Close QR modal" onclick="closeQrModal()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div id="qrSvgWrap" class="qr-svg-wrap"></div>
+      <div class="field-lbl" style="margin-top:12px">Share URI</div>
+      <textarea id="qrUriText" class="np-textarea textarea-sm" readonly rows="3" style="font-size:11px"></textarea>
+      <div class="row mt-10">
+        <button id="btnQrCopyUri" class="np-btn btn-blue flex-1" type="button" onclick="copyQrModalUri()">Copy URI</button>
+        <button class="np-btn flex-1" type="button" onclick="closeQrModal()">Close</button>
       </div>
     </div>
   </div>

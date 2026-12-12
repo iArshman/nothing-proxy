@@ -124,6 +124,7 @@ func BuildWebMux() *http.ServeMux {
 	mux.HandleFunc("/api/logs", handleLogs)
 	mux.HandleFunc("/api/events", handleEvents)
 	mux.HandleFunc("/api/diagnostics", handleDiagnostics)
+	mux.HandleFunc("/api/usage", handleUsage)
 
 	return mux
 }
@@ -221,6 +222,9 @@ func buildStatusPayload() map[string]interface{} {
 		"xray_ram":              xrayRAMBytes,
 		"xray_ram_str":          xrayRAMStr,
 		"traffic":               traffic,
+		"favorite_keys":         st.FavoriteKeys,
+		"bypass_ips":            st.BypassIPs,
+		"private_dns":           sys.GetAndroidPrivateDNS(),
 	}
 }
 
@@ -386,9 +390,11 @@ func handlePreferences(w http.ResponseWriter, r *http.Request) {
 		SubSendHWID        *bool   `json:"sub_send_hwid,omitempty"`
 		ProxyStack         string  `json:"proxy_stack,omitempty"`
 		TunMTU             *int    `json:"tun_mtu,omitempty"`
-		AutoPingEnabled    *bool   `json:"auto_ping_enabled,omitempty"`
-		AutoPingMinutes    *int    `json:"auto_ping_minutes,omitempty"`
-		AppLeakGuard       *bool   `json:"app_leak_guard,omitempty"`
+		AutoPingEnabled    *bool     `json:"auto_ping_enabled,omitempty"`
+		AutoPingMinutes    *int      `json:"auto_ping_minutes,omitempty"`
+		AppLeakGuard       *bool     `json:"app_leak_guard,omitempty"`
+		BypassIPs          *[]string `json:"bypass_ips,omitempty"`
+		FavoriteKeys       *[]string `json:"favorite_keys,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -567,6 +573,13 @@ func handlePreferences(w http.ResponseWriter, r *http.Request) {
 		v := *req.SubSendHWID
 		st.SubSendHWID = &v
 	}
+	if req.BypassIPs != nil {
+		st.BypassIPs = domain.SanitizeStringList(*req.BypassIPs)
+		needRestart = true
+	}
+	if req.FavoriteKeys != nil {
+		st.FavoriteKeys = *req.FavoriteKeys
+	}
 
 	SanitizePanelState(&st)
 	if err := SaveState(st); err != nil {
@@ -741,7 +754,17 @@ func handleConnectivity(w http.ResponseWriter, r *http.Request) {
 
 func handleDNS(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		writeJSON(w, http.StatusOK, LoadState().DNS)
+		st := LoadState()
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"remote_dns":            st.DNS.RemoteDNS,
+			"direct_dns":            st.DNS.DirectDNS,
+			"query_strategy":        st.DNS.QueryStrategy,
+			"direct_query_strategy": st.DNS.DirectQueryStrategy,
+			"remote_query_strategy": st.DNS.RemoteQueryStrategy,
+			"dns_redirect":          st.DNS.IsDNSRedirect(),
+			"netshield_mode":        st.DNS.EffectiveNetShieldMode(),
+			"private_dns":           sys.GetAndroidPrivateDNS(),
+		})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -769,6 +792,22 @@ func handleDNS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	st := LoadState()
+	if s := strings.TrimSpace(req.NetShieldMode); s != "" {
+		mode := domain.NormalizeNetShieldMode(s)
+		st.DNS.NetShieldMode = mode
+		if mode == "ads" {
+			st.DNS.RemoteDNS = "https://dns.adguard-dns.com/dns-query"
+			bTrue := true
+			st.Geo.BlockAds = &bTrue
+		} else if mode == "family" {
+			st.DNS.RemoteDNS = "https://family.adguard-dns.com/dns-query"
+			bTrue := true
+			st.Geo.BlockAds = &bTrue
+		} else if mode == "off" {
+			bFalse := false
+			st.Geo.BlockAds = &bFalse
+		}
+	}
 	if s := strings.TrimSpace(req.RemoteDNS); s != "" {
 		st.DNS.RemoteDNS = s
 	}
@@ -796,19 +835,20 @@ func handleDNS(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	log.Printf("[nothing-proxy] updated DNS settings: remote=%s (%s) direct=%s (%s) dns_redirect=%v",
+	log.Printf("[nothing-proxy] updated DNS settings: remote=%s (%s) direct=%s (%s) dns_redirect=%v netshield=%s",
 		st.DNS.RemoteDNS, st.DNS.EffectiveRemoteQueryStrategy(),
 		st.DNS.DirectDNS, st.DNS.EffectiveDirectQueryStrategy(),
-		st.DNS.IsDNSRedirect())
+		st.DNS.IsDNSRedirect(), st.DNS.EffectiveNetShieldMode())
 
 	active, _ := IsEngineActive()
 	if active {
 		_ = RestartProxyEngine()
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"status":    "ok",
-		"dns":       st.DNS,
-		"restarted": active,
+		"status":      "ok",
+		"dns":         st.DNS,
+		"private_dns": sys.GetAndroidPrivateDNS(),
+		"restarted":   active,
 	})
 }
 
@@ -827,6 +867,7 @@ func handleGeo(w http.ResponseWriter, r *http.Request) {
 			"proxy_ips":            st.Geo.ProxyIPs,
 			"block_domains":        st.Geo.BlockDomains,
 			"block_ips":            st.Geo.BlockIPs,
+			"bypass_ips":           st.BypassIPs,
 			"geo_source":           st.Geo.EffectiveGeoSource(),
 			"installed_geo_source": st.Geo.EffectiveInstalledGeoSourceFor(DefaultGeoSource),
 			"geo_presets":          domain.BuiltinGeoPresets,
@@ -853,9 +894,10 @@ func handleGeo(w http.ResponseWriter, r *http.Request) {
 		DirectIPs      []string `json:"direct_ips"`
 		ProxyDomains   []string `json:"proxy_domains"`
 		ProxyIPs       []string `json:"proxy_ips"`
-		BlockDomains   []string `json:"block_domains"`
-		BlockIPs       []string `json:"block_ips"`
-		GeoSource      string   `json:"geo_source"`
+		BlockDomains   []string  `json:"block_domains"`
+		BlockIPs       []string  `json:"block_ips"`
+		BypassIPs      *[]string `json:"bypass_ips,omitempty"`
+		GeoSource      string    `json:"geo_source"`
 		GeoIPURL       string   `json:"geoip_url"`
 		GeoSiteURL     string   `json:"geosite_url"`
 		Insecure       *bool    `json:"insecure,omitempty"`
@@ -912,6 +954,9 @@ func handleGeo(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BlockIPs != nil {
 		st.Geo.BlockIPs = domain.SanitizeStringList(req.BlockIPs)
+	}
+	if req.BypassIPs != nil {
+		st.BypassIPs = domain.SanitizeStringList(*req.BypassIPs)
 	}
 	st.Geo.GeoSource = resolvedSource
 	st.Geo.GeoIPURL = resolvedIPURL
@@ -1395,6 +1440,55 @@ func handleNodes(w http.ResponseWriter, r *http.Request) {
 		_ = RestartEngineIfActive()
 		go BroadcastStatusSnapshot()
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	case "toggle_favorite":
+		nodeIdx := -1
+		for i, n := range st.Nodes {
+			if n.ID == req.ID {
+				nodeIdx = i
+				break
+			}
+		}
+		if nodeIdx == -1 {
+			writeJSONError(w, http.StatusNotFound, "node not found")
+			return
+		}
+		targetNode := st.Nodes[nodeIdx]
+		newFav := !targetNode.Favorite
+		targetKey := domain.FavoriteKey(targetNode)
+
+		for i := range st.Nodes {
+			k := domain.FavoriteKey(st.Nodes[i])
+			if st.Nodes[i].ID == req.ID || (targetKey != "" && k == targetKey) {
+				st.Nodes[i].Favorite = newFav
+			}
+		}
+
+		if targetKey != "" {
+			var updatedFavs []string
+			for _, k := range st.FavoriteKeys {
+				if strings.ToLower(strings.TrimSpace(k)) != targetKey {
+					updatedFavs = append(updatedFavs, k)
+				}
+			}
+			if newFav {
+				updatedFavs = append(updatedFavs, targetKey)
+			}
+			st.FavoriteKeys = updatedFavs
+		}
+
+		SanitizePanelState(&st)
+		_ = SaveState(st)
+		BroadcastSSE("nodes", map[string]interface{}{
+			"active_node":   st.ActiveNode,
+			"nodes":         st.Nodes,
+			"favorite_keys": st.FavoriteKeys,
+		})
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"status":        "ok",
+			"favorite":      newFav,
+			"favorite_keys": st.FavoriteKeys,
+			"nodes":         st.Nodes,
+		})
 	case "delete":
 		activeRemoved := st.ActiveNode == req.ID
 		filtered := []NodeProfile{}
@@ -1864,4 +1958,31 @@ func StartWebDashboard() {
 			log.Printf("[nothing-proxy] web server error: %v", err)
 		}
 	}()
+}
+
+func handleUsage(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, GetUsageStore().GetSummary())
+	case http.MethodPost:
+		var req struct {
+			Action string `json:"action"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if strings.EqualFold(strings.TrimSpace(req.Action), "clear") {
+			if err := GetUsageStore().ClearHistory(); err != nil {
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]interface{}{
+				"status":  "ok",
+				"message": "Usage history cleared",
+				"summary": GetUsageStore().GetSummary(),
+			})
+			return
+		}
+		writeJSONError(w, http.StatusBadRequest, "unknown usage action (expected 'clear')")
+	default:
+		http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
+	}
 }

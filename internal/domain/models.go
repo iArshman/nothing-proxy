@@ -3,6 +3,8 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 )
 
@@ -26,6 +28,19 @@ type SubProfile struct {
 	ClientIdentity  string `json:"client_identity,omitempty"` // "happ", "incy", "custom"
 	UserAgent       string `json:"user_agent,omitempty"`
 	SendHWID        *bool  `json:"send_hwid,omitempty"`
+	SuccessPulls    int    `json:"success_pulls,omitempty"`
+	FailedPulls     int    `json:"failed_pulls,omitempty"`
+	LastError       string `json:"last_error,omitempty"`
+}
+
+// BetaReliabilityScore returns Laplace-smoothed pull success rate (unpulled default = 0.50).
+func (s SubProfile) BetaReliabilityScore() float64 {
+	return float64(s.SuccessPulls+1) / float64(s.SuccessPulls+s.FailedPulls+2)
+}
+
+// ReliabilityPercent returns rounded integer percentage of pull reliability (0..100).
+func (s SubProfile) ReliabilityPercent() int {
+	return int(math.Round(s.BetaReliabilityScore() * 100))
 }
 
 // IsEnabled reports whether this subscription participates in auto and batch updates.
@@ -58,24 +73,84 @@ func (s SubProfile) EffectiveIdentity() string {
 
 // NodeProfile represents a single parsed or manually authored proxy node.
 type NodeProfile struct {
-	ID         string                 `json:"id"`
-	Name       string                 `json:"name"`
-	Protocol   string                 `json:"protocol"`
-	Address    string                 `json:"address"`
-	Port       int                    `json:"port"`
-	Group      string                 `json:"group"` // "sub" or "manual"
-	SubID      string                 `json:"sub_id,omitempty"`
-	LatencyMs  int                    `json:"latency_ms"`
-	PingKind   string                 `json:"ping_kind,omitempty"`   // "url" or "tcp"
-	SpeedMbps  float64                `json:"speed_mbps,omitempty"`  // Last measured download speed in Mbps
-	LastError  string                 `json:"last_error,omitempty"`  // Last URL/TCP/speed test error detail
-	Outbound   map[string]interface{} `json:"outbound"`
-	FullConfig map[string]interface{} `json:"full_config,omitempty"` // Optional full provider Xray JSON config
+	ID           string                 `json:"id"`
+	Name         string                 `json:"name"`
+	Protocol     string                 `json:"protocol"`
+	Address      string                 `json:"address"`
+	Port         int                    `json:"port"`
+	Group        string                 `json:"group"` // "sub" or "manual"
+	SubID        string                 `json:"sub_id,omitempty"`
+	LatencyMs    int                    `json:"latency_ms"`
+	PingKind     string                 `json:"ping_kind,omitempty"`  // "url" or "tcp"
+	SpeedMbps    float64                `json:"speed_mbps,omitempty"` // Last measured download speed in Mbps
+	LastError    string                 `json:"last_error,omitempty"` // Last URL/TCP/speed test error detail
+	Favorite     bool                   `json:"favorite,omitempty"`   // User pinned favorite
+	ProtocolTier int                    `json:"protocol_tier"`        // Rank 0 (highest) to 6 (lowest)
+	Outbound     map[string]interface{} `json:"outbound"`
+	FullConfig   map[string]interface{} `json:"full_config,omitempty"` // Optional full provider Xray JSON config
 }
 
 // HasFullConfig reports whether this node carries a full provider Xray JSON config.
 func (n NodeProfile) HasFullConfig() bool {
 	return len(n.FullConfig) > 0
+}
+
+// FavoriteKey returns a normalized unique identifier (host:port) for persisting favorites across subscription refreshes.
+func FavoriteKey(n NodeProfile) string {
+	addr := strings.ToLower(strings.TrimSpace(n.Address))
+	if addr == "" || n.Port <= 0 {
+		return ""
+	}
+	return addr + ":" + strconv.Itoa(n.Port)
+}
+
+// ProtocolTierForNode assigns a protocol reliability tier:
+// 0: VLESS Reality / Vision
+// 1: VLESS (TLS/WS/xHTTP/gRPC) / Trojan
+// 2: Hysteria2 / Hysteria
+// 3: VMess
+// 4: Shadowsocks
+// 5: WireGuard
+// 6: Other/Unknown
+func ProtocolTierForNode(n NodeProfile) int {
+	proto := strings.ToLower(strings.TrimSpace(n.Protocol))
+	switch proto {
+	case "vless":
+		if ob := n.Outbound; len(ob) > 0 {
+			if stream, ok := ob["streamSettings"].(map[string]interface{}); ok {
+				if sec, _ := stream["security"].(string); strings.EqualFold(sec, "reality") {
+					return 0
+				}
+			}
+			if settings, ok := ob["settings"].(map[string]interface{}); ok {
+				if vnext, ok := settings["vnext"].([]interface{}); ok && len(vnext) > 0 {
+					if vnMap, ok := vnext[0].(map[string]interface{}); ok {
+						if users, ok := vnMap["users"].([]interface{}); ok && len(users) > 0 {
+							if uMap, ok := users[0].(map[string]interface{}); ok {
+								flow, _ := uMap["flow"].(string)
+								if strings.Contains(strings.ToLower(flow), "vision") {
+									return 0
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		return 1
+	case "trojan":
+		return 1
+	case "hysteria2", "hy2", "hysteria":
+		return 2
+	case "vmess":
+		return 3
+	case "shadowsocks", "ss":
+		return 4
+	case "wireguard", "wg":
+		return 5
+	default:
+		return 6
+	}
 }
 
 // DNSConfig stores Nothing Proxy DNS resolvers, per-side query strategies, and port-53 redirect policy.
@@ -86,6 +161,24 @@ type DNSConfig struct {
 	DirectQueryStrategy string `json:"direct_query_strategy,omitempty"` // "UseIP", "UseIPv4", "UseIPv6"
 	RemoteQueryStrategy string `json:"remote_query_strategy,omitempty"` // "UseIP", "UseIPv4", "UseIPv6"
 	DNSRedirect         *bool  `json:"dns_redirect,omitempty"`          // Redirect port 53 DNS and reject DoT/DoQ port 853
+	NetShieldMode       string `json:"netshield_mode,omitempty"`        // "off", "ads", or "family"
+}
+
+// NormalizeNetShieldMode returns normalized NetShield mode ("off", "ads", "family").
+func NormalizeNetShieldMode(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "ads":
+		return "ads"
+	case "family":
+		return "family"
+	default:
+		return "off"
+	}
+}
+
+// EffectiveNetShieldMode returns the normalized NetShield mode.
+func (d DNSConfig) EffectiveNetShieldMode() string {
+	return NormalizeNetShieldMode(d.NetShieldMode)
 }
 
 // IsValidQueryStrategy reports whether s is a supported Xray DNS query strategy.
@@ -482,6 +575,8 @@ type PanelState struct {
 	SpeedTestURL       string        `json:"speed_test_url,omitempty"`   // default https://speed.cloudflare.com/__down?bytes=10000000
 	PingConcurrency    int           `json:"ping_concurrency,omitempty"` // default 4 (1..20)
 	SubSendHWID        *bool         `json:"sub_send_hwid,omitempty"`    // default true
+	FavoriteKeys       []string      `json:"favorite_keys,omitempty"`    // host:port identifiers of favorite nodes
+	BypassIPs          []string      `json:"bypass_ips,omitempty"`       // Custom IP/CIDR rules routed directly
 	DNS                DNSConfig     `json:"dns"`
 	Geo                GeoConfig     `json:"geo"`
 	Nodes              []NodeProfile `json:"nodes"`
@@ -831,3 +926,51 @@ type TetherClientsSnapshot struct {
 	TotalCount   int               `json:"total_count"`
 	ScannedAt    string            `json:"scanned_at"`
 }
+
+// DailyUsage records aggregate proxy RX and TX bytes for a specific calendar day (YYYY-MM-DD).
+type DailyUsage struct {
+	Date    string `json:"date"`
+	RxBytes uint64 `json:"rx_bytes"`
+	TxBytes uint64 `json:"tx_bytes"`
+}
+
+// SessionRecord logs details of an individual proxy session.
+type SessionRecord struct {
+	ID          string `json:"id"`
+	StartedAt   string `json:"started_at"`
+	EndedAt     string `json:"ended_at,omitempty"`
+	DurationSec int64  `json:"duration_sec"`
+	NodeName    string `json:"node_name"`
+	ProxyMode   string `json:"proxy_mode"`
+	Stack       string `json:"stack"`
+	RxBytes     uint64 `json:"rx_bytes"`
+	TxBytes     uint64 `json:"tx_bytes"`
+}
+
+// UsageStoreData defines the persisted JSON schema stored in usage.json.
+type UsageStoreData struct {
+	Daily    []DailyUsage    `json:"daily"`
+	Sessions []SessionRecord `json:"sessions"`
+}
+
+// UsageSummary aggregates daily, weekly, and monthly totals alongside history for UI display.
+type UsageSummary struct {
+	TodayRx  uint64          `json:"today_rx"`
+	TodayTx  uint64          `json:"today_tx"`
+	WeekRx   uint64          `json:"week_rx"`
+	WeekTx   uint64          `json:"week_tx"`
+	MonthRx  uint64          `json:"month_rx"`
+	MonthTx  uint64          `json:"month_tx"`
+	Daily    []DailyUsage    `json:"daily"`
+	Sessions []SessionRecord `json:"sessions"`
+}
+
+// PrivateDNSStatus reports Android system Private DNS state and possible interception conflicts.
+type PrivateDNSStatus struct {
+	Available bool   `json:"available"`
+	Mode      string `json:"mode"`
+	Specifier string `json:"specifier"`
+	Conflict  bool   `json:"conflict"`
+	Message   string `json:"message"`
+}
+

@@ -1248,6 +1248,31 @@ func StartProxyEngine() error {
 	engineActive = true
 	connectedSince = time.Now()
 	TrafficMonitor.ResetTrafficStats(ProcNetDevPath, ProcNetRoutePath)
+
+	activeNodeName := "Direct / None"
+	for _, n := range st.Nodes {
+		if n.ID == st.ActiveNode {
+			activeNodeName = n.Name
+			break
+		}
+	}
+	GetUsageStore().RecordSessionStart(activeNodeName, st.ProxyMode, activeStack)
+
+	// Launch periodic usage sync while engine is active
+	go func(stopCh chan struct{}) {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				stats := TrafficMonitor.GetLiveTrafficStats(ProcNetDevPath, ProcNetRoutePath)
+				GetUsageStore().UpdateActiveUsage(stats.RxTotal, stats.TxTotal)
+			}
+		}
+	}(xrayStopCh)
+
 	go SuperviseXray(xrayStopCh, xrayDoneCh)
 
 	modeName := "REDIRECT (nat)"
@@ -1278,6 +1303,9 @@ func StopProxyEngine() {
 		}
 		return
 	}
+
+	finalStats := TrafficMonitor.GetLiveTrafficStats(ProcNetDevPath, ProcNetRoutePath)
+	GetUsageStore().CloseActiveSession(finalStats.RxTotal, finalStats.TxTotal)
 
 	if hevStopCh != nil {
 		close(hevStopCh)

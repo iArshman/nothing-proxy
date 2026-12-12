@@ -91,3 +91,69 @@ func WriteSysctl(path, val string) {
 	}
 	_ = os.WriteFile(path, []byte(val), 0644)
 }
+
+// ParsePrivateDNSOutput evaluates Android settings get global private_dns_mode and private_dns_specifier output.
+func ParsePrivateDNSOutput(modeRaw, specRaw string) domain.PrivateDNSStatus {
+	mode := strings.ToLower(strings.TrimSpace(modeRaw))
+	spec := strings.TrimSpace(specRaw)
+	if spec == "null" || strings.EqualFold(spec, "unset") {
+		spec = ""
+	}
+	if mode == "null" || strings.EqualFold(mode, "unset") || mode == "" {
+		return domain.PrivateDNSStatus{
+			Available: false,
+			Mode:      "off",
+			Specifier: "",
+			Conflict:  false,
+			Message:   "Android Private DNS is off or unavailable.",
+		}
+	}
+	switch mode {
+	case "hostname":
+		msg := "Android Private DNS strict mode is active"
+		if spec != "" {
+			msg += " (" + spec + ")"
+		}
+		msg += ". Strict Private DNS bypasses local redirection; set Private DNS to 'Off' in Android Settings if domain resolution fails."
+		return domain.PrivateDNSStatus{
+			Available: true,
+			Mode:      "hostname",
+			Specifier: spec,
+			Conflict:  true,
+			Message:   msg,
+		}
+	case "opportunistic":
+		return domain.PrivateDNSStatus{
+			Available: true,
+			Mode:      "opportunistic",
+			Specifier: spec,
+			Conflict:  false,
+			Message:   "Android Private DNS is set to Automatic.",
+		}
+	default:
+		return domain.PrivateDNSStatus{
+			Available: true,
+			Mode:      mode,
+			Specifier: spec,
+			Conflict:  false,
+			Message:   "Android Private DNS is " + mode + ".",
+		}
+	}
+}
+
+// GetAndroidPrivateDNS queries Android global settings for private DNS mode and hostname.
+func GetAndroidPrivateDNS() domain.PrivateDNSStatus {
+	settingsPath, err := exec.LookPath("settings")
+	if err != nil {
+		return domain.PrivateDNSStatus{
+			Available: false,
+			Mode:      "off",
+			Specifier: "",
+			Conflict:  false,
+			Message:   "Android Private DNS detection is not available on this platform.",
+		}
+	}
+	modeOut, _ := exec.Command(settingsPath, "get", "global", "private_dns_mode").Output()
+	specOut, _ := exec.Command(settingsPath, "get", "global", "private_dns_specifier").Output()
+	return ParsePrivateDNSOutput(string(modeOut), string(specOut))
+}

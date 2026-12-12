@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -258,6 +259,12 @@ func UpdateSubscriptionByID(subID string) (int, error) {
 	sendHWID := st.IsSubSendHWID() && sub.IsSendHWID()
 	parsedNodes, meta, err := FetchSubscriptionNodesWithOptions(sub.URL, sub.Insecure, sub.ID, sub.EffectiveIdentity(), sub.UserAgent, sendHWID)
 	if err != nil {
+		st = LoadState()
+		if idx := findSubscriptionIndex(st.Subscriptions, subID); idx != -1 {
+			st.Subscriptions[idx].FailedPulls++
+			st.Subscriptions[idx].LastError = err.Error()
+			_ = SaveState(st)
+		}
 		return 0, err
 	}
 
@@ -271,6 +278,8 @@ func UpdateSubscriptionByID(subID string) (int, error) {
 	protocol.ApplySubscriptionNodes(&st, subID, parsedNodes)
 	nowStr := time.Now().Format("2006-01-02 15:04")
 	st.Subscriptions[targetIdx].LastUpdate = nowStr
+	st.Subscriptions[targetIdx].SuccessPulls++
+	st.Subscriptions[targetIdx].LastError = ""
 	st.Subscriptions[targetIdx].UsedBytes = meta.UsedBytes
 	st.Subscriptions[targetIdx].TotalBytes = meta.TotalBytes
 	if meta.ExpireAt != "" {
@@ -292,26 +301,31 @@ func UpdateSubscriptionByID(subID string) (int, error) {
 	return len(parsedNodes), nil
 }
 
-// UpdateAllSubscriptions updates every enabled subscription feed sequentially.
+// UpdateAllSubscriptions updates every enabled subscription feed sequentially ordered by reliability score.
 func UpdateAllSubscriptions() (int, []string, error) {
 	st := LoadState()
 	if len(st.Subscriptions) == 0 {
 		return 0, nil, fmt.Errorf("no subscriptions configured")
 	}
-	var ids []string
+	var enabledSubs []SubProfile
 	for _, s := range st.Subscriptions {
 		if s.IsEnabled() && strings.TrimSpace(s.URL) != "" {
-			ids = append(ids, s.ID)
+			enabledSubs = append(enabledSubs, s)
 		}
 	}
-	if len(ids) == 0 {
+	if len(enabledSubs) == 0 {
 		return 0, nil, fmt.Errorf("no enabled subscriptions to update")
 	}
 
+	// Order by Laplace-smoothed Beta reliability score descending
+	sort.SliceStable(enabledSubs, func(i, j int) bool {
+		return enabledSubs[i].BetaReliabilityScore() > enabledSubs[j].BetaReliabilityScore()
+	})
+
 	total := 0
 	var errs []string
-	for _, id := range ids {
-		count, err := UpdateSubscriptionByID(id)
+	for _, s := range enabledSubs {
+		count, err := UpdateSubscriptionByID(s.ID)
 		if err != nil {
 			errs = append(errs, err.Error())
 		} else {
@@ -440,13 +454,6 @@ func MeasureHysteriaLatency(n NodeProfile, dialer *net.Dialer) int {
 		return ms
 	}
 
-	ms := int(time.Since(start).Milliseconds())
-	if ms < 1 {
-		ms = 1
-	}
-	if ms < 1000 {
-		return ms
-	}
 	return -1
 }
 
@@ -461,27 +468,24 @@ func MeasureWireGuardLatency(n NodeProfile, dialer *net.Dialer) int {
 	}
 	defer uConn.Close()
 
-	dialMs := int(time.Since(start).Milliseconds())
-	if dialMs < 1 {
-		dialMs = 1
-	}
-
 	probe := make([]byte, 148)
-	probe[0] = 0x01
-	_ = uConn.SetDeadline(time.Now().Add(300 * time.Millisecond))
+	probe[0] = 0x01 // Type 1: Handshake Initiation
+	_ = uConn.SetDeadline(time.Now().Add(800 * time.Millisecond))
 	if _, err := uConn.Write(probe); err != nil {
 		return -1
 	}
 
 	buf := make([]byte, 256)
-	_, readErr := uConn.Read(buf)
-	if readErr != nil {
-		msg := strings.ToLower(readErr.Error())
-		if strings.Contains(msg, "connection refused") || strings.Contains(msg, "port unreachable") {
-			return -1
-		}
+	nBytes, readErr := uConn.Read(buf)
+	if readErr != nil || nBytes <= 0 {
+		return -1
 	}
-	return dialMs
+
+	ms := int(time.Since(start).Milliseconds())
+	if ms < 1 {
+		ms = 1
+	}
+	return ms
 }
 
 // MeasureNodeLatency measures node reachability/latency in milliseconds, or -1 if unreachable.
@@ -648,6 +652,148 @@ func startEphemeralProbeXray(node NodeProfile, allowInsecureVless bool) (socksPo
 	return socksPort, outBuf.String, cleanupFn, nil
 }
 
+func startBatchProbeXray(nodes []NodeProfile, allowInsecureVless bool) (portsByID map[string]int, stderrFn func() string, cleanup func(), err error) {
+	if _, statErr := os.Stat(XrayBin); statErr != nil {
+		return nil, func() string { return "" }, func() {}, fmt.Errorf("xray binary unavailable")
+	}
+	if len(nodes) == 0 {
+		return nil, func() string { return "" }, func() {}, fmt.Errorf("no nodes for batch probe")
+	}
+
+	ephemeralPortMu.Lock()
+	portsByID = make(map[string]int, len(nodes))
+	used := make(map[int]bool, len(nodes))
+	for _, n := range nodes {
+		p := xray.AllocateFreeLoopbackPort(19200, used)
+		used[p] = true
+		portsByID[n.ID] = p
+	}
+	ephemeralPortMu.Unlock()
+
+	cfgBytes, err := xray.BuildBatchProbeConfig(nodes, portsByID, allowInsecureVless)
+	if err != nil {
+		return nil, func() string { return "" }, func() {}, err
+	}
+	tmpFile, err := os.CreateTemp("", "nothing-proxy-batch-probe-*.json")
+	if err != nil {
+		return nil, func() string { return "" }, func() {}, err
+	}
+	tmpPath := tmpFile.Name()
+	if _, wErr := tmpFile.Write(cfgBytes); wErr != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return nil, func() string { return "" }, func() {}, wErr
+	}
+	_ = tmpFile.Close()
+
+	assetDir := GetAssetDir()
+	outBuf := &cappedBuffer{max: 4096}
+	cmd := exec.Command(XrayBin, "run", "-c", tmpPath)
+	cmd.Dir = assetDir
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
+	cmd.Env = append(os.Environ(),
+		"XRAY_LOCATION_ASSET="+assetDir,
+		"xray.location.asset="+assetDir,
+		"V2RAY_LOCATION_ASSET="+assetDir,
+		"v2ray.location.asset="+assetDir,
+	)
+	sys.ConfigureProcessCredentials(cmd, 0, domain.XrayGID)
+	if err := cmd.Start(); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, outBuf.String, func() {}, err
+	}
+
+	cleanupFn := func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+		_ = os.Remove(tmpPath)
+	}
+
+	// Wait until the first and last batch SOCKS5 listeners accept connections.
+	firstPort := portsByID[nodes[0].ID]
+	lastPort := portsByID[nodes[len(nodes)-1].ID]
+	ready := false
+	deadline := time.Now().Add(2200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		c1, e1 := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", firstPort), 120*time.Millisecond)
+		if e1 == nil {
+			_ = c1.Close()
+			if lastPort == firstPort {
+				ready = true
+				break
+			}
+			c2, e2 := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", lastPort), 120*time.Millisecond)
+			if e2 == nil {
+				_ = c2.Close()
+				ready = true
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		cleanupFn()
+		detail := outBuf.String()
+		if detail != "" {
+			return nil, outBuf.String, func() {}, fmt.Errorf("xray batch probe exited: %s", detail)
+		}
+		return nil, outBuf.String, func() {}, fmt.Errorf("ephemeral batch xray listener timeout")
+	}
+	return portsByID, outBuf.String, cleanupFn, nil
+}
+
+func probeSocksDelay(socksPort int, delayURL string) (int, error) {
+	if strings.TrimSpace(delayURL) == "" {
+		delayURL = "https://www.gstatic.com/generate_204"
+	}
+	proxyURL, err := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", socksPort))
+	if err != nil {
+		return -1, fmt.Errorf("invalid local SOCKS5 probe URL: %v", err)
+	}
+	client := &http.Client{
+		Timeout: 6 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             http.ProxyURL(proxyURL),
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+			DisableKeepAlives: true,
+		},
+	}
+
+	tryOnce := func(targetURL string) (int, error) {
+		req, err := http.NewRequest(http.MethodGet, targetURL, nil)
+		if err != nil {
+			return -1, fmt.Errorf("invalid delay URL %q: %v", targetURL, err)
+		}
+		req.Header.Set("User-Agent", "Nothing-Proxy/Probe")
+		start := time.Now()
+		resp, err := client.Do(req)
+		if err != nil {
+			return -1, fmt.Errorf("URL test (%s) failed: %v", targetURL, err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+			return -1, fmt.Errorf("Unexpected HTTP %d from %s", resp.StatusCode, targetURL)
+		}
+		ms := int(time.Since(start).Milliseconds())
+		if ms < 1 {
+			ms = 1
+		}
+		return ms, nil
+	}
+
+	ms, err := tryOnce(delayURL)
+	if err != nil && delayURL == "https://www.gstatic.com/generate_204" {
+		if fbMs, fbErr := tryOnce("https://cp.cloudflare.com/generate_204"); fbErr == nil {
+			return fbMs, nil
+		}
+	}
+	return ms, err
+}
+
 // MeasureNodeURLDelay benchmarks real end-to-end HTTP 204 latency through an ephemeral Xray SOCKS5 probe.
 func MeasureNodeURLDelay(n NodeProfile, delayURL string, allowInsecureVless bool) (int, string) {
 	ms, kind, _ := MeasureNodeURLDelayWithError(n, delayURL, allowInsecureVless)
@@ -667,43 +813,13 @@ func MeasureNodeURLDelayWithError(n NodeProfile, delayURL string, allowInsecureV
 	}
 	defer cleanup()
 
-	if strings.TrimSpace(delayURL) == "" {
-		delayURL = "https://www.gstatic.com/generate_204"
-	}
-	proxyURL, err := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", socksPort))
-	if err != nil {
-		return -1, "url", fmt.Sprintf("invalid local SOCKS5 probe URL: %v", err)
-	}
-	client := &http.Client{
-		Timeout: 6 * time.Second,
-		Transport: &http.Transport{
-			Proxy:             http.ProxyURL(proxyURL),
-			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
-			DisableKeepAlives: true,
-		},
-	}
-	req, err := http.NewRequest(http.MethodGet, delayURL, nil)
-	if err != nil {
-		return -1, "url", fmt.Sprintf("invalid delay URL %q: %v", delayURL, err)
-	}
-	req.Header.Set("User-Agent", "Nothing-Proxy/Probe")
-	start := time.Now()
-	resp, err := client.Do(req)
-	if err != nil {
-		detail := fmt.Sprintf("URL test (%s) failed: %v", delayURL, err)
+	ms, probeErr := probeSocksDelay(socksPort, delayURL)
+	if probeErr != nil {
+		detail := probeErr.Error()
 		if xrayLog := stderrFn(); xrayLog != "" {
 			detail += "\n\nXray core output:\n" + xrayLog
 		}
 		return -1, "url", detail
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		return -1, "url", fmt.Sprintf("Unexpected HTTP %d from %s", resp.StatusCode, delayURL)
-	}
-	ms := int(time.Since(start).Milliseconds())
-	if ms < 1 {
-		ms = 1
 	}
 	return ms, "url", ""
 }
@@ -796,13 +912,7 @@ func PingNodesWithOptions(targetID string, targetIDs []string, selectFastest boo
 	}
 	delayURL := st.EffectiveDelayTestURL()
 
-	var wg sync.WaitGroup
-	var resMu sync.Mutex
-	sem := make(chan struct{}, conc)
-	latByID := map[string]int{}
-	kindByID := map[string]string{}
-	errByID := map[string]string{}
-
+	var targets []NodeProfile
 	for _, n := range st.Nodes {
 		if targetID != "" && n.ID != targetID {
 			continue
@@ -810,31 +920,115 @@ func PingNodesWithOptions(targetID string, targetIDs []string, selectFastest boo
 		if len(idFilter) > 0 && !idFilter[n.ID] {
 			continue
 		}
-		wg.Add(1)
-		go func(node NodeProfile) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			ms := -1
-			usedKind := "tcp"
-			errMsg := ""
-			if pingKind == "url" {
-				ms, usedKind, errMsg = MeasureNodeURLDelayWithError(node, delayURL, st.AllowInsecureVless)
-			} else {
-				ms, errMsg = MeasureNodeLatencyWithError(node)
-			}
-			resMu.Lock()
-			latByID[node.ID] = ms
-			kindByID[node.ID] = usedKind
-			errByID[node.ID] = errMsg
-			resMu.Unlock()
-		}(n)
+		targets = append(targets, n)
 	}
-	wg.Wait()
+
+	var wg sync.WaitGroup
+	var resMu sync.Mutex
+	sem := make(chan struct{}, conc)
+	latByID := map[string]int{}
+	kindByID := map[string]string{}
+	errByID := map[string]string{}
+
+	_, xrayErr := os.Stat(XrayBin)
+	if pingKind == "url" && xrayErr == nil && len(targets) > 1 {
+		var batchEligible []NodeProfile
+		var standalone []NodeProfile
+		for _, n := range targets {
+			if n.HasFullConfig() || n.Outbound == nil {
+				standalone = append(standalone, n)
+			} else {
+				batchEligible = append(batchEligible, n)
+			}
+		}
+
+		const maxBatchSize = 10
+		for start := 0; start < len(batchEligible); start += maxBatchSize {
+			end := start + maxBatchSize
+			if end > len(batchEligible) {
+				end = len(batchEligible)
+			}
+			chunk := batchEligible[start:end]
+			if len(chunk) == 1 {
+				standalone = append(standalone, chunk[0])
+				continue
+			}
+			portsByID, stderrFn, cleanup, batchErr := startBatchProbeXray(chunk, st.AllowInsecureVless)
+			if batchErr != nil {
+				// Bad node outbound in batch falls back safely to isolated per-node URL probe.
+				standalone = append(standalone, chunk...)
+				continue
+			}
+			var batchWG sync.WaitGroup
+			for _, n := range chunk {
+				batchWG.Add(1)
+				go func(node NodeProfile, socksPort int) {
+					defer batchWG.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					ms, pErr := probeSocksDelay(socksPort, delayURL)
+					errMsg := ""
+					if pErr != nil {
+						errMsg = pErr.Error()
+						if xLog := stderrFn(); xLog != "" {
+							errMsg += "\n\nXray core output:\n" + xLog
+						}
+					}
+					resMu.Lock()
+					latByID[node.ID] = ms
+					kindByID[node.ID] = "url"
+					errByID[node.ID] = errMsg
+					resMu.Unlock()
+				}(n, portsByID[n.ID])
+			}
+			batchWG.Wait()
+			cleanup()
+		}
+
+		for _, n := range standalone {
+			wg.Add(1)
+			go func(node NodeProfile) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				ms, usedKind, errMsg := MeasureNodeURLDelayWithError(node, delayURL, st.AllowInsecureVless)
+				resMu.Lock()
+				latByID[node.ID] = ms
+				kindByID[node.ID] = usedKind
+				errByID[node.ID] = errMsg
+				resMu.Unlock()
+			}(n)
+		}
+		wg.Wait()
+	} else {
+		for _, n := range targets {
+			wg.Add(1)
+			go func(node NodeProfile) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				ms := -1
+				usedKind := "tcp"
+				errMsg := ""
+				if pingKind == "url" {
+					ms, usedKind, errMsg = MeasureNodeURLDelayWithError(node, delayURL, st.AllowInsecureVless)
+				} else {
+					ms, errMsg = MeasureNodeLatencyWithError(node)
+				}
+				resMu.Lock()
+				latByID[node.ID] = ms
+				kindByID[node.ID] = usedKind
+				errByID[node.ID] = errMsg
+				resMu.Unlock()
+			}(n)
+		}
+		wg.Wait()
+	}
 
 	st = LoadState()
 	bestID := ""
 	bestMs := 999999
+	bestTier := 999
 	for i := range st.Nodes {
 		if ms, ok := latByID[st.Nodes[i].ID]; ok {
 			st.Nodes[i].LatencyMs = ms
@@ -845,9 +1039,12 @@ func PingNodesWithOptions(targetID string, targetIDs []string, selectFastest boo
 				st.Nodes[i].LastError = errByID[st.Nodes[i].ID]
 			}
 		}
-		if st.Nodes[i].LatencyMs > 0 && st.Nodes[i].LatencyMs < bestMs {
-			bestMs = st.Nodes[i].LatencyMs
-			bestID = st.Nodes[i].ID
+		if st.Nodes[i].LatencyMs > 0 {
+			if st.Nodes[i].LatencyMs < bestMs || (st.Nodes[i].LatencyMs == bestMs && st.Nodes[i].ProtocolTier < bestTier) {
+				bestMs = st.Nodes[i].LatencyMs
+				bestTier = st.Nodes[i].ProtocolTier
+				bestID = st.Nodes[i].ID
+			}
 		}
 	}
 

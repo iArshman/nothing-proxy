@@ -1015,11 +1015,29 @@ func TestWireGuardParsingEditorRuntimeAndSub(t *testing.T) {
 		t.Fatalf("net.ListenPacket failed: %v", err)
 	}
 	defer pc.Close()
+
+	// Spawn responder goroutine to echo back a WireGuard response packet (Type 2: Handshake Response, 92 bytes)
+	go func() {
+		buf := make([]byte, 512)
+		n, remoteAddr, err := pc.ReadFrom(buf)
+		if err == nil && n > 0 {
+			resp := make([]byte, 92)
+			resp[0] = 0x02
+			_, _ = pc.WriteTo(resp, remoteAddr)
+		}
+	}()
+
 	_, portStr, _ := net.SplitHostPort(pc.LocalAddr().String())
 	udpPort, _ := strconv.Atoi(portStr)
 	wgLocal := domain.NodeProfile{Protocol: "wireguard", Address: "127.0.0.1", Port: udpPort}
 	if lat := app.MeasureWireGuardLatency(wgLocal, sys.DirectDialer(time.Second)); lat < 1 {
-		t.Fatalf("expected positive WireGuard UDP probe latency against listening socket, got %d", lat)
+		t.Fatalf("expected positive WireGuard UDP probe latency against responding socket, got %d", lat)
+	}
+
+	// Also verify that an unresponsive port returns -1 (no false positive)
+	unresponsive := domain.NodeProfile{Protocol: "wireguard", Address: "127.0.0.1", Port: 59999}
+	if lat := app.MeasureWireGuardLatency(unresponsive, sys.DirectDialer(200*time.Millisecond)); lat != -1 {
+		t.Fatalf("expected -1 for unresponsive WireGuard node, got %d", lat)
 	}
 }
 

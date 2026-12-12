@@ -642,12 +642,13 @@ func buildDNSConfig(
 		dnsHosts = map[string]interface{}{}
 	}
 	defaultDoHHosts := map[string][]string{
-		"dns.google":          {"8.8.8.8", "8.8.4.4"},
-		"cloudflare-dns.com":  {"1.1.1.1", "1.0.0.1"},
-		"one.one.one.one":     {"1.1.1.1", "1.0.0.1"},
-		"dns.quad9.net":       {"9.9.9.9", "149.112.112.112"},
-		"dns.adguard-dns.com": {"94.140.14.14", "94.140.15.15"},
-		"dns.adguard.com":     {"94.140.14.14", "94.140.15.15"},
+		"dns.google":             {"8.8.8.8", "8.8.4.4"},
+		"cloudflare-dns.com":     {"1.1.1.1", "1.0.0.1"},
+		"one.one.one.one":        {"1.1.1.1", "1.0.0.1"},
+		"dns.quad9.net":          {"9.9.9.9", "149.112.112.112"},
+		"dns.adguard-dns.com":    {"94.140.14.14", "94.140.15.15"},
+		"family.adguard-dns.com": {"94.140.14.15", "94.140.15.16"},
+		"dns.adguard.com":        {"94.140.14.14", "94.140.15.15"},
 	}
 	for host, ips := range defaultDoHHosts {
 		if _, exists := dnsHosts[host]; !exists {
@@ -909,9 +910,16 @@ func appendModeRoutingRules(rules []interface{}, st domain.PanelState, defaultOu
 				"type": "field", "domain": customDirectDomains, "outboundTag": "direct",
 			})
 		}
+		var directIPsMerged []string
+		if len(st.BypassIPs) > 0 {
+			directIPsMerged = append(directIPsMerged, domain.SanitizeStringList(st.BypassIPs)...)
+		}
 		if customDirectIPs := domain.SanitizeStringList(st.Geo.DirectIPs); len(customDirectIPs) > 0 {
+			directIPsMerged = append(directIPsMerged, customDirectIPs...)
+		}
+		if len(directIPsMerged) > 0 {
 			rules = append(rules, map[string]interface{}{
-				"type": "field", "ip": customDirectIPs, "outboundTag": "direct",
+				"type": "field", "ip": directIPsMerged, "outboundTag": "direct",
 			})
 		}
 		// geosite:category-ads-all includes graph.instagram.com & graph-fallback.instagram.com,
@@ -955,6 +963,9 @@ func appendModeRoutingRules(rules []interface{}, st domain.PanelState, defaultOu
 			})
 		}
 		customDirectIPs := append([]string{"geoip:private"}, domain.SanitizeStringList(st.Geo.DirectIPs)...)
+		if len(st.BypassIPs) > 0 {
+			customDirectIPs = append(customDirectIPs, domain.SanitizeStringList(st.BypassIPs)...)
+		}
 		rules = append(rules, map[string]interface{}{
 			"type": "field", "ip": customDirectIPs, "outboundTag": "direct",
 		})
@@ -980,6 +991,46 @@ func BuildSingleNodeProbeConfig(node domain.NodeProfile, socksPort int, allowIns
 		cfg := domain.DeepCloneMap(node.FullConfig)
 		cfg["log"] = map[string]interface{}{"loglevel": "error"}
 		cfg["inbounds"] = []interface{}{probeInbound}
+		if cfg["dns"] == nil {
+			cfg["dns"] = map[string]interface{}{
+				"servers": []interface{}{
+					map[string]interface{}{"address": "1.1.1.1"},
+					map[string]interface{}{"address": "8.8.8.8"},
+				},
+				"queryStrategy": "UseIPv4",
+			}
+		}
+		primaryTag := "proxy"
+		if obs, ok := cfg["outbounds"].([]interface{}); ok {
+			for _, o := range obs {
+				if oMap, ok := o.(map[string]interface{}); ok {
+					tag, _ := oMap["tag"].(string)
+					proto, _ := oMap["protocol"].(string)
+					if tag != "direct" && tag != "block" && tag != "dns-out" &&
+						proto != "freedom" && proto != "blackhole" && proto != "dns" {
+						primaryTag = tag
+						break
+					}
+				}
+			}
+		}
+		probeRule := map[string]interface{}{
+			"type":        "field",
+			"inboundTag":  []string{"probe-socks-in"},
+			"outboundTag": primaryTag,
+		}
+		if routing, ok := cfg["routing"].(map[string]interface{}); ok {
+			if rList, ok := routing["rules"].([]interface{}); ok {
+				routing["rules"] = append([]interface{}{probeRule}, rList...)
+			} else {
+				routing["rules"] = []interface{}{probeRule}
+			}
+		} else {
+			cfg["routing"] = map[string]interface{}{
+				"domainStrategy": "AsIs",
+				"rules":          []interface{}{probeRule},
+			}
+		}
 		ensureOutboundMarksAndStrategies(cfg, "UseIPv4")
 		return json.Marshal(cfg)
 	}
@@ -1005,6 +1056,13 @@ func BuildSingleNodeProbeConfig(node domain.NodeProfile, socksPort int, allowIns
 		"log":       map[string]interface{}{"loglevel": "error"},
 		"inbounds":  []interface{}{probeInbound},
 		"outbounds": []interface{}{proxyOB, directOB},
+		"dns": map[string]interface{}{
+			"servers": []interface{}{
+				map[string]interface{}{"address": "1.1.1.1"},
+				map[string]interface{}{"address": "8.8.8.8"},
+			},
+			"queryStrategy": "UseIPv4",
+		},
 	}
 	ensureOutboundMarksAndStrategies(cfg, "UseIPv4")
 
@@ -1023,5 +1081,95 @@ func BuildSingleNodeProbeConfig(node domain.NodeProfile, socksPort int, allowIns
 		"domainStrategy": "AsIs",
 		"rules":          rules,
 	}
+	return json.Marshal(cfg)
+}
+
+// BuildBatchProbeConfig constructs an ephemeral multi-inbound Xray JSON config to probe
+// a batch of nodes concurrently, mapping each node's ID to a dedicated local SOCKS5 port.
+func BuildBatchProbeConfig(nodes []domain.NodeProfile, portByNodeID map[string]int, allowInsecureVless bool) ([]byte, error) {
+	if len(nodes) == 0 {
+		return nil, fmt.Errorf("empty nodes list for batch probe config")
+	}
+
+	directOB := map[string]interface{}{
+		"tag":      "direct",
+		"protocol": "freedom",
+		"streamSettings": map[string]interface{}{
+			"sockopt": map[string]interface{}{
+				"mark":           domain.BypassMark,
+				"domainStrategy": "UseIPv4",
+			},
+		},
+	}
+
+	var inbounds []interface{}
+	var outbounds []interface{}
+	var rules []interface{}
+	usedPorts := make(map[int]bool)
+
+	outbounds = append(outbounds, directOB)
+
+	for i, node := range nodes {
+		port, ok := portByNodeID[node.ID]
+		if !ok || port <= 0 {
+			continue
+		}
+		usedPorts[port] = true
+		inTag := fmt.Sprintf("probe-in-%d", i)
+		outTag := fmt.Sprintf("probe-out-%d", i)
+
+		inbounds = append(inbounds, map[string]interface{}{
+			"tag":      inTag,
+			"listen":   "127.0.0.1",
+			"port":     port,
+			"protocol": "socks",
+			"settings": map[string]interface{}{
+				"auth": "noauth",
+				"udp":  true,
+			},
+		})
+
+		var nodeOB map[string]interface{}
+		if node.Outbound != nil {
+			nodeOB = domain.DeepCloneMap(node.Outbound)
+		} else {
+			continue
+		}
+		nodeOB["tag"] = outTag
+		outbounds = append(outbounds, nodeOB)
+
+		rules = append(rules, map[string]interface{}{
+			"type":        "field",
+			"inboundTag":  []string{inTag},
+			"outboundTag": outTag,
+		})
+	}
+
+	cfg := map[string]interface{}{
+		"log":       map[string]interface{}{"loglevel": "error"},
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+		"dns": map[string]interface{}{
+			"servers": []interface{}{
+				map[string]interface{}{"address": "1.1.1.1"},
+				map[string]interface{}{"address": "8.8.8.8"},
+			},
+			"queryStrategy": "UseIPv4",
+		},
+	}
+	ensureOutboundMarksAndStrategies(cfg, "UseIPv4")
+
+	if allowInsecureVless {
+		bridgeRules, _, _ := configureVlessSecurityBridges(cfg, usedPorts, "", "")
+		if len(bridgeRules) > 0 {
+			rules = append(bridgeRules, rules...)
+		}
+	}
+
+	cfg["routing"] = map[string]interface{}{
+		"domainStrategy": "AsIs",
+		"rules":          rules,
+	}
+
 	return json.Marshal(cfg)
 }

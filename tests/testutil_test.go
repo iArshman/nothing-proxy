@@ -20,6 +20,7 @@ func setupIsolatedTestEnv(t *testing.T) string {
 	origState := app.StateFile
 	origPersistState := app.PersistStateFile
 	origPersistDir := app.PersistDir
+	origUsageFile := app.UsageFile
 	origRuntime := app.RuntimeConfig
 	origAssetDir := app.AssetDir
 	origXray := app.XrayBin
@@ -41,6 +42,8 @@ func setupIsolatedTestEnv(t *testing.T) string {
 		app.StateFile = origState
 		app.PersistStateFile = origPersistState
 		app.PersistDir = origPersistDir
+		app.UsageFile = origUsageFile
+		app.GetUsageStore().SetPath(origUsageFile)
 		app.RuntimeConfig = origRuntime
 		app.AssetDir = origAssetDir
 		app.XrayBin = origXray
@@ -67,6 +70,8 @@ func setupIsolatedTestEnv(t *testing.T) string {
 	app.PersistBaseConfig = filepath.Join(app.PersistDir, "config.json")
 	app.StateFile = filepath.Join(app.BaseDir, "config", "state.json")
 	app.PersistStateFile = filepath.Join(app.PersistDir, "state.json")
+	app.UsageFile = filepath.Join(app.PersistDir, "usage.json")
+	app.GetUsageStore().SetPath(app.UsageFile)
 	app.RuntimeConfig = filepath.Join(tmpDir, "runtime.json")
 	app.AssetDir = filepath.Join(app.BaseDir, "bin")
 	app.XrayBin = "/nonexistent/xray"

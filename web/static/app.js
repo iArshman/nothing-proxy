@@ -16,7 +16,8 @@ var probeDirty = false;
 var currentEditTab = "visual";
 var editingBaseOutbound = null;
 
-var nodeFilterGroup = "all";
+var nodeFilterGroup = "fastest";
+var selectedCountryCode = "";
 var nodeSortBy = "latency";
 var openNodeMenuId = "";
 var bulkMode = false;
@@ -257,6 +258,7 @@ function showTab(name) {
   if (name === "status" || name === "sys" || name === "transport" || name === "ports" || name === "subs") {
     refreshStatus();
   }
+  if (name === "sys") { loadUsage(); }
   if (name === "dns") { loadDNS(); }
   if (name === "geo") { loadGeo(); }
   if (name === "apps") { loadApps(); }
@@ -295,7 +297,29 @@ function summarizeDnsHost(raw) {
   return s.replace(/^https?:\/\//, "").replace(/^tcp:\/\//, "").split("/")[0] || s;
 }
 
-function applyDNSUI(d) {
+function syncPrivateDnsBanner(privDns) {
+  var box = document.getElementById("privateDnsWarn");
+  var txt = document.getElementById("privateDnsWarnText");
+  if (!box) return;
+  if (privDns && privDns.conflict) {
+    if (txt && privDns.message) txt.textContent = privDns.message;
+    box.className = "alert-warn";
+  } else {
+    box.className = "alert-warn hidden";
+  }
+}
+
+function syncNetShieldButtons(mode) {
+  var m = String(mode || "off").toLowerCase();
+  var offBtn = document.getElementById("netshieldOffBtn");
+  var adsBtn = document.getElementById("netshieldAdsBtn");
+  var famBtn = document.getElementById("netshieldFamilyBtn");
+  if (offBtn) offBtn.className = (m !== "ads" && m !== "family") ? "active" : "";
+  if (adsBtn) adsBtn.className = (m === "ads") ? "active" : "";
+  if (famBtn) famBtn.className = (m === "family") ? "active" : "";
+}
+
+function applyDNSUI(d, privDns) {
   if (!d) return;
   document.getElementById("dnsRemoteInput").value = d.remote_dns || "tcp://1.1.1.1";
   document.getElementById("dnsDirectInput").value = d.direct_dns || "1.1.1.1";
@@ -303,14 +327,35 @@ function applyDNSUI(d) {
   document.getElementById("dnsRemoteStrategySel").value = d.remote_query_strategy || fallbackQS;
   document.getElementById("dnsDirectStrategySel").value = d.direct_query_strategy || fallbackQS;
   document.getElementById("dnsRedirectChk").checked = (d.dns_redirect !== false);
+  syncNetShieldButtons(d.netshield_mode || "off");
+  if (privDns !== undefined) syncPrivateDnsBanner(privDns);
   syncDNSChips();
+}
+
+function applyNetShield(mode) {
+  syncNetShieldButtons(mode);
+  showMsg("Applying NetShield preset (" + String(mode || "off").toUpperCase() + ")...");
+  req("POST", "/api/dns", { netshield_mode: mode }, function (code, text) {
+    if (code === 200) {
+      try {
+        var res = JSON.parse(text);
+        if (res.dns) applyDNSUI(res.dns, res.private_dns);
+      } catch (e) { }
+      showMsg("NetShield preset applied.");
+      refreshStatus();
+    } else {
+      var err = {};
+      try { err = JSON.parse(text); } catch (e) { }
+      showMsg("NetShield error: " + (err.error || text));
+    }
+  });
 }
 
 function loadDNS() {
   req("GET", "/api/dns", null, function (code, text) {
     if (code !== 200) { return; }
     var d = JSON.parse(text);
-    applyDNSUI(d);
+    applyDNSUI(d, d.private_dns);
     dnsInitialized = true;
   });
 }
@@ -443,6 +488,8 @@ function loadGeo() {
     document.getElementById("geoProxyIPs").value = (d.proxy_ips || []).join("\n");
     document.getElementById("geoBlockDomains").value = (d.block_domains || []).join("\n");
     document.getElementById("geoBlockIPs").value = (d.block_ips || []).join("\n");
+    var bipEl = document.getElementById("bypassIpsInput");
+    if (bipEl) bipEl.value = (d.bypass_ips || []).join("\n");
 
     document.getElementById("geoIpUrlInput").value = d.geoip_url || "";
     document.getElementById("geoSiteUrlInput").value = d.geosite_url || "";
@@ -493,6 +540,22 @@ function parseLines(id) {
   return out;
 }
 
+function saveBypassIPs() {
+  var list = parseLines("bypassIpsInput");
+  showMsg("Updating bypass IP/CIDR rules...");
+  req("POST", "/api/preferences", { bypass_ips: list }, function (code, text) {
+    if (code === 200) {
+      showMsg("Bypass IPs saved and routing applied.");
+      loadGeo();
+      refreshStatus();
+    } else {
+      var err = {};
+      try { err = JSON.parse(text); } catch (e) { }
+      showMsg("Bypass IP error: " + (err.error || text));
+    }
+  });
+}
+
 function saveGeo() {
   var selEl = document.getElementById("geoSourceSel");
   var body = {
@@ -507,6 +570,7 @@ function saveGeo() {
     proxy_ips: parseLines("geoProxyIPs"),
     block_domains: parseLines("geoBlockDomains"),
     block_ips: parseLines("geoBlockIPs"),
+    bypass_ips: document.getElementById("bypassIpsInput") ? parseLines("bypassIpsInput") : [],
     geo_source: selEl ? selEl.value : "",
     geoip_url: document.getElementById("geoIpUrlInput").value.trim(),
     geosite_url: document.getElementById("geoSiteUrlInput").value.trim(),
@@ -1190,7 +1254,7 @@ function applyStatusData(d) {
   if (window.syncHeroBannerState) window.syncHeroBannerState();
 
   var verEl = document.getElementById("modVerBadge");
-  if (verEl) verEl.innerHTML = esc(d.module_version || "v1.1.0");
+  if (verEl) verEl.innerHTML = esc(d.module_version || "v1.2.0");
 
   var activeStack = String(d.active_stack || d.proxy_stack || "").toLowerCase();
   var netShort = (activeStack === "tun")
@@ -1443,8 +1507,11 @@ function applyStatusData(d) {
       xrayUpdCur.innerHTML = "Installed: " + esc(d.xray_version || "--");
     }
 
+    if (d.private_dns !== undefined) {
+      syncPrivateDnsBanner(d.private_dns);
+    }
     if (!dnsInitialized && d.dns) {
-      applyDNSUI(d.dns);
+      applyDNSUI(d.dns, d.private_dns);
       dnsInitialized = true;
     }
 
@@ -1511,12 +1578,12 @@ function applyStatusData(d) {
     cachedNodes = nds;
     lastActiveNodeId = d.active_node || "";
 
-    if (nodeFilterGroup !== "all" && nodeFilterGroup !== "custom") {
+    if (nodeFilterGroup !== "fastest" && nodeFilterGroup !== "all" && nodeFilterGroup !== "favorites" && nodeFilterGroup !== "custom") {
       var foundGrp = false;
       for (var fi = 0; fi < cachedSubs.length; fi++) {
         if (cachedSubs[fi].id === nodeFilterGroup) { foundGrp = true; break; }
       }
-      if (!foundGrp) nodeFilterGroup = "all";
+      if (!foundGrp) nodeFilterGroup = "fastest";
     }
 
     pruneBulkSelection();
@@ -1536,27 +1603,58 @@ function refreshStatus() {
 }
 
 function setNodeFilterGroup(groupKey) {
-  nodeFilterGroup = groupKey || "all";
+  nodeFilterGroup = groupKey || "fastest";
+  selectedCountryCode = "";
   renderNodeFilterStrip();
   lastNodesSig = "";
   renderNodes(cachedNodes, lastActiveNodeId);
+}
+
+function selectCountryGroup(code) {
+  selectedCountryCode = code || "";
+  lastNodesSig = "";
+  renderNodes(cachedNodes, lastActiveNodeId);
+}
+
+function toggleFavoriteNode(id, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  req("POST", "/api/nodes", { action: "toggle_favorite", id: id }, function (code, text) {
+    if (code === 200) {
+      try {
+        var res = JSON.parse(text);
+        if (Array.isArray(res.nodes)) cachedNodes = res.nodes;
+      } catch (e) { }
+      lastNodesSig = "";
+      renderNodeFilterStrip();
+      renderNodes(cachedNodes, lastActiveNodeId);
+    } else {
+      showMsg("Favorite update failed.");
+    }
+  });
 }
 
 function renderNodeFilterStrip() {
   var box = document.getElementById("nodeFilterStrip");
   if (!box) return;
   var customCount = 0;
+  var favCount = 0;
+  var reachCount = 0;
   var subCounts = {};
   for (var i = 0; i < cachedNodes.length; i++) {
     var n = cachedNodes[i];
+    if (n.favorite) favCount++;
+    if (n.latency_ms > 0) reachCount++;
     if (n.sub_id) {
       subCounts[n.sub_id] = (subCounts[n.sub_id] || 0) + 1;
     } else {
       customCount++;
     }
   }
+  var fastBadge = reachCount > 0 ? Math.min(10, reachCount) : Math.min(10, cachedNodes.length);
   var html = '<div class="filter-strip-track" role="tablist" aria-label="Server Source Filter">';
+  html += '<button type="button" class="filter-chip-tab' + (nodeFilterGroup === "fastest" ? " active" : "") + '" onclick="setNodeFilterGroup(\'fastest\')"><span>Fastest 10</span><span class="filter-chip-cnt">' + fastBadge + '</span></button>';
   html += '<button type="button" class="filter-chip-tab' + (nodeFilterGroup === "all" ? " active" : "") + '" onclick="setNodeFilterGroup(\'all\')"><span>All</span><span class="filter-chip-cnt">' + cachedNodes.length + '</span></button>';
+  html += '<button type="button" class="filter-chip-tab' + (nodeFilterGroup === "favorites" ? " active" : "") + '" onclick="setNodeFilterGroup(\'favorites\')"><span>&#9733; Favorites</span><span class="filter-chip-cnt">' + favCount + '</span></button>';
   html += '<button type="button" class="filter-chip-tab' + (nodeFilterGroup === "custom" ? " active" : "") + '" onclick="setNodeFilterGroup(\'custom\')"><span>Custom</span><span class="filter-chip-cnt">' + customCount + '</span></button>';
   for (var s = 0; s < cachedSubs.length; s++) {
     var sub = cachedSubs[s];
@@ -1581,6 +1679,12 @@ function buildSubRowsHtml(subs, includeHwidNote, onEditFnName) {
     var quotaTone = ratio >= 0.9 ? "crit" : (ratio >= 0.75 ? "warn" : "ok");
     var idLabel = (s.client_identity === "incy") ? "INCY" : ((s.client_identity === "custom") ? "CUSTOM" : "HAPP");
 
+    var succ = s.success_pulls || 0;
+    var fail = s.failed_pulls || 0;
+    var relPct = Math.round(((succ + 1) / (succ + fail + 2)) * 100);
+    var relCls = relPct >= 80 ? "is-good" : (relPct >= 50 ? "is-warn" : "is-bad");
+    var relLabel = (succ + fail > 0) ? (relPct + "% rel") : "New";
+
     var quotaHtml = "";
     if (used > 0 || s.expire_at) {
       var qLabel = hasRatio
@@ -1598,11 +1702,13 @@ function buildSubRowsHtml(subs, includeHwidNote, onEditFnName) {
         '<div class="ns-sub-title-col">' +
           '<div class="ns-sub-name-line"><b>' + esc(s.name || 'Subscription') + '</b>' +
             '<span class="ns-sub-id-tag">' + idLabel + '</span>' +
+            '<span class="sub-rel-badge ' + relCls + '" title="Pull success: ' + succ + ', failed: ' + fail + '">' + relLabel + '</span>' +
             '<span class="ns-sub-meta">' + cnt + ' nodes &middot; ' + esc(autoTxt) + '</span>' +
           '</div>' +
           '<div class="ns-sub-url">' + esc(s.url) + '</div>' +
           quotaHtml +
           (s.announcement ? ('<div class="ns-sub-notice">' + esc(s.announcement) + '</div>') : '') +
+          (s.last_error ? ('<div class="sub-err-note">Last error: ' + esc(s.last_error) + '</div>') : '') +
           '<div class="ns-sub-sync">Last sync: ' + esc(s.last_update || 'Never') + ((includeHwidNote && s.send_hwid) ? ' &middot; HWID sent' : '') + '</div>' +
         '</div>' +
         '<label class="switch" aria-label="Toggle ' + escAttr(s.name || 'Subscription') + '">' +
@@ -1630,7 +1736,8 @@ function renderSubs(subs, lastUpd) {
       sk.id, sk.name, sk.url, sk.enabled !== false, sk.node_count || 0,
       sk.auto_update_hours || 0, sk.last_update || "", sk.used_bytes || 0,
       sk.total_bytes || 0, sk.expire_at || "", sk.announcement || "",
-      sk.client_identity || "", sk.send_hwid !== false
+      sk.client_identity || "", sk.send_hwid !== false,
+      sk.success_pulls || 0, sk.failed_pulls || 0, sk.last_error || ""
     ].join("|"));
   }
   var sig = sigParts.join(";;");
@@ -1759,18 +1866,52 @@ function getFilteredSortedNodes() {
   for (var si = 0; si < cachedSubs.length; si++) {
     subNameMap[cachedSubs[si].id] = cachedSubs[si].name;
   }
+
   var filtered = [];
   for (var fi = 0; fi < cachedNodes.length; fi++) {
     var fn = cachedNodes[fi];
-    if (nodeFilterGroup === "custom" && fn.sub_id) continue;
-    if (nodeFilterGroup !== "all" && nodeFilterGroup !== "custom" && fn.sub_id !== nodeFilterGroup) continue;
-    var fSrc = fn.sub_id ? (subNameMap[fn.sub_id] || "sub") : (fn.group || "manual");
-    if (q) {
-      var hay = ((fn.name || "") + " " + (fn.protocol || "") + " " + (fn.address || "") + " " + fSrc).toLowerCase();
+    if (!q) {
+      if (nodeFilterGroup === "custom" && fn.sub_id) continue;
+      if (nodeFilterGroup === "favorites" && !fn.favorite) continue;
+      if (nodeFilterGroup !== "fastest" && nodeFilterGroup !== "all" && nodeFilterGroup !== "favorites" && nodeFilterGroup !== "custom" && fn.sub_id !== nodeFilterGroup) continue;
+      if (nodeFilterGroup === "all" && selectedCountryCode) {
+        if (detectServerCountry(fn.name, fn.address).code !== selectedCountryCode) continue;
+      }
+    } else {
+      var fSrc = fn.sub_id ? (subNameMap[fn.sub_id] || "sub") : (fn.group || "manual");
+      var cInfo = detectServerCountry(fn.name, fn.address);
+      var hay = ((fn.name || "") + " " + (fn.protocol || "") + " " + (fn.address || "") + " " + fSrc + " " + cInfo.name + " " + cInfo.code).toLowerCase();
       if (hay.indexOf(q) === -1) continue;
     }
     filtered.push(fn);
   }
+
+  if (nodeFilterGroup === "fastest" && !q) {
+    var reachable = [];
+    for (var ri = 0; ri < filtered.length; ri++) {
+      if ((filtered[ri].latency_ms || 0) > 0) reachable.push(filtered[ri]);
+    }
+    if (reachable.length > 0) {
+      reachable.sort(function (a, b) {
+        var d = (a.latency_ms || 0) - (b.latency_ms || 0);
+        if (d !== 0) return d;
+        var ta = (typeof a.protocol_tier === "number") ? a.protocol_tier : 6;
+        var tb = (typeof b.protocol_tier === "number") ? b.protocol_tier : 6;
+        if (ta !== tb) return ta - tb;
+        return String(a.name || "").localeCompare(String(b.name || ""));
+      });
+      return reachable.slice(0, 10);
+    }
+    var ranked = filtered.slice(0);
+    ranked.sort(function (a, b) {
+      var ta = (typeof a.protocol_tier === "number") ? a.protocol_tier : 6;
+      var tb = (typeof b.protocol_tier === "number") ? b.protocol_tier : 6;
+      if (ta !== tb) return ta - tb;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+    return ranked.slice(0, 10);
+  }
+
   if (nodeSortBy === "default") return filtered;
   var latRank = function (lat) {
     if (lat > 0) return lat;
@@ -1780,7 +1921,11 @@ function getFilteredSortedNodes() {
   filtered.sort(function (a, b) {
     if (nodeSortBy === "latency") {
       var diff = latRank(a.latency_ms || 0) - latRank(b.latency_ms || 0);
-      return diff !== 0 ? diff : String(a.name || "").localeCompare(String(b.name || ""));
+      if (diff !== 0) return diff;
+      var ta = (typeof a.protocol_tier === "number") ? a.protocol_tier : 6;
+      var tb = (typeof b.protocol_tier === "number") ? b.protocol_tier : 6;
+      if (ta !== tb) return ta - tb;
+      return String(a.name || "").localeCompare(String(b.name || ""));
     }
     if (nodeSortBy === "name") {
       return String(a.name || "").localeCompare(String(b.name || ""));
@@ -2077,37 +2222,37 @@ var COUNTRY_META = {
 };
 
 var COUNTRY_KEYWORDS = [
-  [/\b(usa|united states|america|phoenix|dallas|new york|los angeles|san jose|seattle|miami|ashburn|chicago|atlanta|silicon|virginia|oregon|texas|california|ny|la|us\d*)\b/i, "US"],
-  [/\b(germany|frankfurt|berlin|munich|falkenstein|nuremberg|hetzner|de\d*)\b/i, "DE"],
-  [/\b(netherlands|holland|amsterdam|rotterdam|nl\d*)\b/i, "NL"],
-  [/\b(united kingdom|britain|england|london|manchester|uk\d*|gb\d*)\b/i, "GB"],
-  [/\b(singapore|sgp|sg\d*)\b/i, "SG"],
-  [/\b(japan|tokyo|osaka|jp\d*)\b/i, "JP"],
-  [/\b(france|paris|marseille|fr\d*)\b/i, "FR"],
-  [/\b(switzerland|zurich|geneva|ch\d*)\b/i, "CH"],
-  [/\b(sweden|stockholm|se\d*)\b/i, "SE"],
-  [/\b(finland|helsinki|fi\d*)\b/i, "FI"],
-  [/\b(turkey|turkiye|istanbul|ankara|tr\d*)\b/i, "TR"],
-  [/\b(uae|dubai|abu dhabi|emirates|ae\d*)\b/i, "AE"],
-  [/\b(iran|tehran|ir\d*)\b/i, "IR"],
-  [/\b(canada|toronto|montreal|vancouver|ca\d*)\b/i, "CA"],
-  [/\b(australia|sydney|melbourne|au\d*)\b/i, "AU"],
-  [/\b(korea|seoul|kr\d*)\b/i, "KR"],
-  [/\b(hong kong|hongkong|hk\d*)\b/i, "HK"],
-  [/\b(taiwan|taipei|tw\d*)\b/i, "TW"],
-  [/\b(india|mumbai|delhi|bangalore|in\d*)\b/i, "IN"],
-  [/\b(poland|warsaw|pl\d*)\b/i, "PL"],
-  [/\b(austria|vienna|at\d*)\b/i, "AT"],
-  [/\b(italy|milan|rome|it\d*)\b/i, "IT"],
-  [/\b(spain|madrid|barcelona|es\d*)\b/i, "ES"],
-  [/\b(russia|moscow|spb|ru\d*)\b/i, "RU"],
-  [/\b(pakistan|karachi|lahore|islamabad|pk\d*)\b/i, "PK"],
-  [/\b(brazil|sao paulo|br\d*)\b/i, "BR"],
-  [/\b(norway|oslo|no\d*)\b/i, "NO"],
-  [/\b(ireland|dublin|ie\d*)\b/i, "IE"],
-  [/\b(romania|bucharest|ro\d*)\b/i, "RO"],
-  [/\b(czech|prague|cz\d*)\b/i, "CZ"],
-  [/\b(ukraine|kyiv|ua\d*)\b/i, "UA"]
+  [/\b(usa|united states|america|phoenix|dallas|new york|los angeles|san jose|seattle|miami|ashburn|chicago|atlanta|silicon|virginia|oregon|texas|california|us\d+)\b/i, "US"],
+  [/\b(germany|frankfurt|berlin|munich|falkenstein|nuremberg|hetzner|de\d+)\b/i, "DE"],
+  [/\b(netherlands|holland|amsterdam|rotterdam|nl\d+)\b/i, "NL"],
+  [/\b(united kingdom|britain|england|london|manchester|uk\d+|gb\d+)\b/i, "GB"],
+  [/\b(singapore|sgp|sg\d+)\b/i, "SG"],
+  [/\b(japan|tokyo|osaka|jp\d+)\b/i, "JP"],
+  [/\b(france|paris|marseille|fr\d+)\b/i, "FR"],
+  [/\b(switzerland|zurich|geneva|ch\d+)\b/i, "CH"],
+  [/\b(sweden|stockholm|se\d+)\b/i, "SE"],
+  [/\b(finland|helsinki|fi\d+)\b/i, "FI"],
+  [/\b(turkey|turkiye|istanbul|ankara|tr\d+)\b/i, "TR"],
+  [/\b(uae|dubai|abu dhabi|emirates|ae\d+)\b/i, "AE"],
+  [/\b(iran|tehran|ir\d+)\b/i, "IR"],
+  [/\b(canada|toronto|montreal|vancouver|ca\d+)\b/i, "CA"],
+  [/\b(australia|sydney|melbourne|au\d+)\b/i, "AU"],
+  [/\b(korea|seoul|kr\d+)\b/i, "KR"],
+  [/\b(hong kong|hongkong|hk\d+)\b/i, "HK"],
+  [/\b(taiwan|taipei|tw\d+)\b/i, "TW"],
+  [/\b(india|mumbai|delhi|bangalore|in\d+)\b/i, "IN"],
+  [/\b(poland|warsaw|pl\d+)\b/i, "PL"],
+  [/\b(austria|vienna|at\d+)\b/i, "AT"],
+  [/\b(italy|milan|rome|it\d+)\b/i, "IT"],
+  [/\b(spain|madrid|barcelona|es\d+)\b/i, "ES"],
+  [/\b(russia|moscow|spb|ru\d+)\b/i, "RU"],
+  [/\b(pakistan|karachi|lahore|islamabad|pk\d+)\b/i, "PK"],
+  [/\b(brazil|sao paulo|br\d+)\b/i, "BR"],
+  [/\b(norway|oslo|no\d+)\b/i, "NO"],
+  [/\b(ireland|dublin|ie\d+)\b/i, "IE"],
+  [/\b(romania|bucharest|ro\d+)\b/i, "RO"],
+  [/\b(czech|prague|cz\d+)\b/i, "CZ"],
+  [/\b(ukraine|kyiv|ua\d+)\b/i, "UA"]
 ];
 
 function detectServerCountry(name, address) {
@@ -2129,13 +2274,13 @@ function detectServerCountry(name, address) {
       };
     }
   }
-  // 2. Match explicit 2-letter country code token
+  // 2. Match explicit uppercase 2-letter country code token
   var m2 = /\b([A-Z]{2})\b/.exec(raw);
   if (m2 && COUNTRY_META[m2[1]]) {
     var cm = COUNTRY_META[m2[1]];
     return { flag: cm.flag, code: cm.iso || m2[1], name: cm.name };
   }
-  // 3. Match country/city keywords in name or hostname
+  // 3. Match unambiguous country/city keywords or numbered codes in name or hostname
   for (var k = 0; k < COUNTRY_KEYWORDS.length; k++) {
     if (COUNTRY_KEYWORDS[k][0].test(combined)) {
       var cc = COUNTRY_KEYWORDS[k][1];
@@ -2143,9 +2288,8 @@ function detectServerCountry(name, address) {
       return { flag: km ? km.flag : "", code: cc, name: km ? km.name : cc };
     }
   }
-  // 4. Fallback code
-  var fallback = String(name || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "--";
-  return { flag: "", code: fallback, name: "" };
+  // 4. Global / unmatched fallback
+  return { flag: "\uD83C\uDF10", code: "XX", name: "Other / Global" };
 }
 window.detectServerCountry = detectServerCountry;
 
@@ -2199,6 +2343,39 @@ function editErrorNode() {
   if (id) openEditNode(id);
 }
 
+function buildCountryGroupsList(nodes) {
+  var groupsMap = {};
+  var order = [];
+  for (var i = 0; i < (nodes || []).length; i++) {
+    var n = nodes[i];
+    var c = detectServerCountry(n.name, n.address);
+    var key = c.code || "XX";
+    if (!groupsMap[key]) {
+      groupsMap[key] = {
+        code: key,
+        flag: c.flag || "\uD83C\uDF10",
+        name: c.name || "Other / Global",
+        count: 0,
+        bestMs: 0
+      };
+      order.push(groupsMap[key]);
+    }
+    var g = groupsMap[key];
+    g.count++;
+    if (n.latency_ms > 0 && (g.bestMs === 0 || n.latency_ms < g.bestMs)) {
+      g.bestMs = n.latency_ms;
+    }
+  }
+  order.sort(function (a, b) {
+    if (a.bestMs > 0 && b.bestMs === 0) return -1;
+    if (a.bestMs === 0 && b.bestMs > 0) return 1;
+    if (a.bestMs > 0 && b.bestMs > 0 && a.bestMs !== b.bestMs) return a.bestMs - b.bestMs;
+    if (a.count !== b.count) return b.count - a.count;
+    return String(a.name).localeCompare(String(b.name));
+  });
+  return order;
+}
+
 function renderNodes(nodes, activeId) {
   var box = document.getElementById("nodeList");
   if (!box) return;
@@ -2211,13 +2388,14 @@ function renderNodes(nodes, activeId) {
   }
 
   var bulkSig = bulkMode ? ("1:" + getBulkSelectedIds().join(",")) : "0";
-  var nSigParts = [activeId || "", q, nodeFilterGroup, nodeSortBy, openNodeMenuId, bulkSig];
+  var nSigParts = [activeId || "", q, nodeFilterGroup, selectedCountryCode, nodeSortBy, openNodeMenuId, bulkSig];
   for (var m = 0; m < (nodes || []).length; m++) {
     var nm = nodes[m];
     nSigParts.push([
       nm.id, nm.name, nm.protocol, nm.address, nm.port,
       nm.latency_ms, nm.ping_kind || "", nm.speed_mbps || 0,
       nm.sub_id || "", nm.group || "", nm.last_error || "",
+      nm.favorite ? "1" : "0", nm.protocol_tier || 0,
       nm.full_config ? "1" : "0"
     ].join("|"));
   }
@@ -2225,16 +2403,49 @@ function renderNodes(nodes, activeId) {
   if (nSig === lastNodesSig) return;
   lastNodesSig = nSig;
 
+  var cntLbl = document.getElementById("nodeListCountLabel");
+  var actRight = document.getElementById("nodeListActionRight");
+
+  if (!nodes || !nodes.length) {
+    updateBulkDockUI([]);
+    if (cntLbl) cntLbl.textContent = "NODES (0)";
+    box.innerHTML = '<div class="notice-bar">No servers imported yet. Tap + above to create or import a server.</div>';
+    return;
+  }
+
+  // Country folder grid when "All" is selected without an active country drill-down or search query
+  if (nodeFilterGroup === "all" && !selectedCountryCode && !q && !bulkMode) {
+    var groups = buildCountryGroupsList(nodes);
+    updateBulkDockUI([]);
+    if (cntLbl) cntLbl.textContent = "COUNTRIES (" + groups.length + ")";
+    if (actRight) actRight.innerHTML = "Tap a country to browse servers";
+    var gHtml = '<div class="country-grid">';
+    for (var gi = 0; gi < groups.length; gi++) {
+      var cg = groups[gi];
+      var pingCls = cg.bestMs > 0 ? (cg.bestMs < 250 ? "good" : (cg.bestMs < 600 ? "mid" : "bad")) : "";
+      var pingTxt = cg.bestMs > 0 ? (cg.bestMs + " ms") : "-- ms";
+      gHtml += '<button type="button" class="country-card" onclick="selectCountryGroup(\'' + escAttr(cg.code) + '\')">' +
+        '<div class="country-card-top">' +
+          '<span class="country-flag">' + cg.flag + '</span>' +
+          '<span class="country-ping-pill ' + pingCls + '">' + pingTxt + '</span>' +
+        '</div>' +
+        '<div class="country-name">' + esc(cg.name) + '</div>' +
+        '<div class="country-meta">' + cg.count + ' server' + (cg.count === 1 ? '' : 's') + '</div>' +
+      '</button>';
+    }
+    gHtml += '</div>';
+    box.innerHTML = gHtml;
+    return;
+  }
+
   var filtered = getFilteredSortedNodes();
   updateBulkDockUI(filtered);
 
-  var cntLbl = document.getElementById("nodeListCountLabel");
-  var actRight = document.getElementById("nodeListActionRight");
   if (cntLbl) {
     var selIds = getBulkSelectedIds();
     cntLbl.textContent = bulkMode
       ? ("SELECTED (" + selIds.length + " / " + filtered.length + ")")
-      : ("NODES (" + filtered.length + ")");
+      : (nodeFilterGroup === "fastest" && !q ? ("FASTEST (" + filtered.length + ")") : ("NODES (" + filtered.length + ")"));
   }
   if (actRight) {
     var sortNames = { "default": "Default order", "latency": "Fastest first", "name": "Name (A\u2013Z)", "protocol": "Protocol" };
@@ -2247,16 +2458,35 @@ function renderNodes(nodes, activeId) {
     }
   }
 
-  if (!nodes || !nodes.length) {
-    box.innerHTML = '<div class="notice-bar">No servers imported yet. Tap + above to create or import a server.</div>';
-    return;
-  }
   if (!filtered.length) {
-    box.innerHTML = '<div class="notice-bar">' + (q ? ('No servers match "' + esc(q) + '".') : 'No servers in this group.') + '</div>';
+    var emptyPrefix = "";
+    if (nodeFilterGroup === "all" && selectedCountryCode && !q) {
+      emptyPrefix = '<div class="country-back-bar"><button class="country-back-btn" type="button" onclick="selectCountryGroup(\'\')">&larr; All Countries</button></div>';
+    }
+    box.innerHTML = emptyPrefix + '<div class="notice-bar">' + (q ? ('No servers match "' + esc(q) + '".') : (nodeFilterGroup === "favorites" ? 'No favorite servers yet. Tap &#9734; on any server to pin it here.' : 'No servers in this group.')) + '</div>';
     return;
   }
 
   var html = "";
+  if (nodeFilterGroup === "all" && selectedCountryCode && !q) {
+    var cMeta = COUNTRY_META[selectedCountryCode] || { flag: "\uD83C\uDF10", name: "Other / Global" };
+    html += '<div class="country-back-bar">' +
+      '<button class="country-back-btn" type="button" onclick="selectCountryGroup(\'\')">&larr; All Countries &middot; ' + cMeta.flag + ' ' + esc(cMeta.name) + '</button>' +
+      '<span class="node-meta-mono">' + filtered.length + ' server' + (filtered.length === 1 ? '' : 's') + '</span>' +
+    '</div>';
+  } else if (nodeFilterGroup === "fastest" && !q) {
+    var anyTimed = false;
+    for (var ti = 0; ti < filtered.length; ti++) {
+      if ((filtered[ti].latency_ms || 0) > 0) { anyTimed = true; break; }
+    }
+    if (!anyTimed) {
+      html += '<div class="fastest-prompt-banner">' +
+        '<span>Run latency test to rank fastest servers</span>' +
+        '<button class="np-btn btn-amber btn-sm" type="button" onclick="pingAll(\'url\')">Ping All</button>' +
+      '</div>';
+    }
+  }
+
   for (var i = 0; i < filtered.length; i++) {
     var n = filtered[i];
     var sel = (n.id === activeId);
@@ -2312,6 +2542,7 @@ function renderNodes(nodes, activeId) {
         '<div class="node-meta-line"><span class="node-proto-lbl">' + esc(transportLbl) + '</span><span>' + srcSuffix + '</span>' + spdHtml + '</div>' +
       '</div>' +
       '<div class="node-right-actions" onclick="event.stopPropagation()">' +
+        (!bulkMode ? ('<button type="button" class="node-fav-btn' + (n.favorite ? ' is-fav' : '') + '" title="Toggle favorite" aria-label="Favorite ' + escAttr(n.name) + '" onclick="toggleFavoriteNode(\'' + escAttr(n.id) + '\', event)">' + (n.favorite ? '&#9733;' : '&#9734;') + '</button>') : '') +
         '<button type="button" class="' + latCls + '" title="' + escAttr(latTitle) + '" onclick="' + latClick + '">' + latInner + '</button>' +
         (!bulkMode ? (
           '<div class="menu-anchor">' +
@@ -2326,6 +2557,7 @@ function renderNodes(nodes, activeId) {
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); speedTestOne(\'' + escAttr(n.id) + '\')">Speed Test</button>' +
                 (hasErr ? '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); openNodeErrorSheet(\'' + escAttr(n.id) + '\')">View Error Details</button>' : '') +
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); copyNodeShareUri(\'' + escAttr(n.id) + '\')">Copy Share URI</button>' +
+                '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); openNodeQrModal(\'' + escAttr(n.id) + '\')">Share QR Code</button>' +
                 '<button class="n-popover-item" type="button" onclick="closeHeaderPopovers(); openEditNode(\'' + escAttr(n.id) + '\')">Edit</button>' +
                 '<div class="n-popover-sep"></div>' +
                 '<button class="n-popover-item danger" type="button" onclick="closeHeaderPopovers(); nodeAct(\'delete\',\'' + escAttr(n.id) + '\')">Delete</button>' +
@@ -4252,6 +4484,9 @@ function connectSSE() {
       if (payload && Array.isArray(payload.nodes)) {
         cachedNodes = payload.nodes;
         if (typeof payload.active_node === "string") lastActiveNodeId = payload.active_node;
+        if (Array.isArray(payload.favorite_keys) && currentStatusData) {
+          currentStatusData.favorite_keys = payload.favorite_keys;
+        }
         pruneBulkSelection();
         updateServerMoreCounts();
         renderNodeFilterStrip();
@@ -4305,6 +4540,7 @@ function schedulePoll() {
     refreshStatus();
     if (curTab === "logs" && !sseConnected) { loadLogs(); }
     if (curTab === "clients") { loadClients(); }
+    if (curTab === "sys") { loadUsage(); }
     schedulePoll();
   }, delay);
 }
@@ -4315,6 +4551,7 @@ document.addEventListener("visibilitychange", function () {
     refreshStatus();
     if (curTab === "logs") { loadLogs(); }
     if (curTab === "clients") { loadClients(); }
+    if (curTab === "sys") { loadUsage(); }
     if (!sseConnected) connectSSE();
   }
   schedulePoll();
@@ -4323,6 +4560,7 @@ document.addEventListener("visibilitychange", function () {
 window.addEventListener("keydown", function (e) {
   if (e.key === "Escape") {
     closeEditNode();
+    closeQrModal();
     closeAppPicker();
     closePingSheet();
     closeConfirmDeleteNodes();
@@ -4332,6 +4570,646 @@ window.addEventListener("keydown", function (e) {
   }
 });
 
+// ====================================================================
+// v1.2.0 Offline ISO-18004 QR SVG Encoder (ECC Level L, Versions 1..20)
+// ====================================================================
+var QR_EXP = new Array(256);
+var QR_LOG = new Array(256);
+(function initQrGalois() {
+  var x = 1;
+  for (var i = 0; i < 255; i++) {
+    QR_EXP[i] = x;
+    QR_LOG[x] = i;
+    x = x << 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  QR_EXP[255] = QR_EXP[0];
+})();
+
+function qrGfMul(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return QR_EXP[(QR_LOG[a] + QR_LOG[b]) % 255];
+}
+
+function qrRsGeneratorPoly(ecLen) {
+  var g = [1];
+  for (var i = 0; i < ecLen; i++) {
+    var next = new Array(g.length + 1);
+    for (var k = 0; k < next.length; k++) next[k] = 0;
+    var factor = QR_EXP[i];
+    for (var j = 0; j < g.length; j++) {
+      next[j] ^= g[j];
+      next[j + 1] ^= qrGfMul(g[j], factor);
+    }
+    g = next;
+  }
+  return g;
+}
+
+function qrRsEncode(data, ecLen) {
+  var gen = qrRsGeneratorPoly(ecLen);
+  var res = data.slice();
+  for (var z = 0; z < ecLen; z++) res.push(0);
+  for (var i = 0; i < data.length; i++) {
+    var coef = res[i];
+    if (coef !== 0) {
+      for (var j = 0; j < gen.length; j++) {
+        res[i + j] ^= qrGfMul(gen[j], coef);
+      }
+    }
+  }
+  return res.slice(data.length);
+}
+
+// Version specs for ECC-L: [dataCW, ecPerBlock, g1Count, g1DataCW, g2Count, g2DataCW]
+var QR_L_SPECS = [
+  null,
+  [19, 7, 1, 19, 0, 0],
+  [34, 10, 1, 34, 0, 0],
+  [55, 15, 1, 55, 0, 0],
+  [80, 20, 1, 80, 0, 0],
+  [108, 26, 1, 108, 0, 0],
+  [136, 18, 2, 68, 0, 0],
+  [156, 20, 2, 78, 0, 0],
+  [194, 24, 2, 97, 0, 0],
+  [232, 30, 2, 116, 0, 0],
+  [274, 18, 2, 68, 2, 69],
+  [324, 20, 4, 81, 0, 0],
+  [370, 24, 2, 92, 2, 93],
+  [428, 26, 4, 107, 0, 0],
+  [461, 30, 3, 115, 1, 116],
+  [523, 22, 5, 87, 1, 88],
+  [589, 24, 5, 98, 1, 99],
+  [647, 28, 1, 107, 5, 108],
+  [721, 30, 5, 120, 1, 121],
+  [795, 28, 3, 113, 4, 114],
+  [861, 28, 3, 107, 5, 108]
+];
+
+var QR_ALIGN_POS = [
+  null,
+  [],
+  [6, 18],
+  [6, 22],
+  [6, 26],
+  [6, 30],
+  [6, 34],
+  [6, 22, 38],
+  [6, 24, 42],
+  [6, 26, 46],
+  [6, 28, 50],
+  [6, 30, 54],
+  [6, 32, 58],
+  [6, 34, 62],
+  [6, 26, 46, 66],
+  [6, 26, 48, 70],
+  [6, 26, 50, 74],
+  [6, 30, 54, 78],
+  [6, 30, 56, 82],
+  [6, 30, 58, 86],
+  [6, 34, 62, 90]
+];
+
+function qrBchDigit(data) {
+  var d = 0;
+  while (data !== 0) { d++; data >>>= 1; }
+  return d;
+}
+
+function qrEncodeBchFormat(maskId) {
+  // ECC Level L = 01 (bits: 01xxx)
+  var data = (1 << 3) | (maskId & 7);
+  var d = data << 10;
+  var g15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | 1;
+  while (qrBchDigit(d) - qrBchDigit(g15) >= 0) {
+    d ^= (g15 << (qrBchDigit(d) - qrBchDigit(g15)));
+  }
+  return ((data << 10) | d) ^ 0x5412;
+}
+
+function qrEncodeBchVersion(ver) {
+  var d = ver << 12;
+  var g18 = 0x1f25;
+  while (qrBchDigit(d) - qrBchDigit(g18) >= 0) {
+    d ^= (g18 << (qrBchDigit(d) - qrBchDigit(g18)));
+  }
+  return (ver << 12) | d;
+}
+
+function qrBuildMatrix(text) {
+  var utf8 = unescape(encodeURIComponent(String(text || "")));
+  var bytes = [];
+  for (var i = 0; i < utf8.length; i++) {
+    bytes.push(utf8.charCodeAt(i) & 0xff);
+  }
+
+  var ver = 0;
+  for (var v = 1; v < QR_L_SPECS.length; v++) {
+    var countBits = (v < 10) ? 8 : 16;
+    var bitCap = QR_L_SPECS[v][0] * 8;
+    if (4 + countBits + bytes.length * 8 <= bitCap) {
+      ver = v;
+      break;
+    }
+  }
+  if (!ver) return null;
+
+  var spec = QR_L_SPECS[ver];
+  var dataCWCount = spec[0];
+  var ecLen = spec[1];
+  var g1Count = spec[2], g1Data = spec[3];
+  var g2Count = spec[4], g2Data = spec[5];
+
+  var bits = [];
+  function pushBits(val, len) {
+    for (var k = len - 1; k >= 0; k--) bits.push((val >>> k) & 1);
+  }
+  pushBits(4, 4); // Byte mode
+  pushBits(bytes.length, ver < 10 ? 8 : 16);
+  for (var bi = 0; bi < bytes.length; bi++) pushBits(bytes[bi], 8);
+
+  var maxDataBits = dataCWCount * 8;
+  var termLen = Math.min(4, maxDataBits - bits.length);
+  pushBits(0, termLen);
+  while (bits.length % 8 !== 0) bits.push(0);
+
+  var dataCWs = [];
+  for (var p = 0; p < bits.length; p += 8) {
+    var b = 0;
+    for (var q = 0; q < 8; q++) b = (b << 1) | bits[p + q];
+    dataCWs.push(b);
+  }
+  var padIdx = 0;
+  while (dataCWs.length < dataCWCount) {
+    dataCWs.push((padIdx % 2 === 0) ? 0xec : 0x11);
+    padIdx++;
+  }
+
+  var blocks = [];
+  var ecBlocks = [];
+  var offset = 0;
+  var maxBlockData = Math.max(g1Data, g2Data);
+  for (var b1 = 0; b1 < g1Count; b1++) {
+    var blk1 = dataCWs.slice(offset, offset + g1Data);
+    offset += g1Data;
+    blocks.push(blk1);
+    ecBlocks.push(qrRsEncode(blk1, ecLen));
+  }
+  for (var b2 = 0; b2 < g2Count; b2++) {
+    var blk2 = dataCWs.slice(offset, offset + g2Data);
+    offset += g2Data;
+    blocks.push(blk2);
+    ecBlocks.push(qrRsEncode(blk2, ecLen));
+  }
+
+  var finalBytes = [];
+  for (var col = 0; col < maxBlockData; col++) {
+    for (var r1 = 0; r1 < blocks.length; r1++) {
+      if (col < blocks[r1].length) finalBytes.push(blocks[r1][col]);
+    }
+  }
+  for (var ecol = 0; ecol < ecLen; ecol++) {
+    for (var r2 = 0; r2 < ecBlocks.length; r2++) {
+      finalBytes.push(ecBlocks[r2][ecol]);
+    }
+  }
+
+  var size = ver * 4 + 17;
+  var bestMat = null;
+  var bestScore = 1e9;
+
+  function makeBaseGrid() {
+    var m = new Array(size);
+    var reserved = new Array(size);
+    for (var r = 0; r < size; r++) {
+      m[r] = new Array(size);
+      reserved[r] = new Array(size);
+      for (var c = 0; c < size; c++) { m[r][c] = false; reserved[r][c] = false; }
+    }
+    function setFunc(r, c, val) {
+      if (r >= 0 && r < size && c >= 0 && c < size) {
+        m[r][c] = val;
+        reserved[r][c] = true;
+      }
+    }
+    function drawFinder(top, left) {
+      for (var dr = -1; dr <= 7; dr++) {
+        for (var dc = -1; dc <= 7; dc++) {
+          var rr = top + dr, cc = left + dc;
+          if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+          var inOuter = (dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6);
+          var onBorder = (dr === 0 || dr === 6 || dc === 0 || dc === 6);
+          var inCenter = (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
+          setFunc(rr, cc, inOuter && (onBorder || inCenter));
+        }
+      }
+    }
+    drawFinder(0, 0);
+    drawFinder(0, size - 7);
+    drawFinder(size - 7, 0);
+
+    var align = QR_ALIGN_POS[ver] || [];
+    for (var ai = 0; ai < align.length; ai++) {
+      for (var aj = 0; aj < align.length; aj++) {
+        var ar = align[ai], ac = align[aj];
+        if (reserved[ar][ac]) continue;
+        for (var dr2 = -2; dr2 <= 2; dr2++) {
+          for (var dc2 = -2; dc2 <= 2; dc2++) {
+            var dark = (Math.abs(dr2) === 2 || Math.abs(dc2) === 2 || (dr2 === 0 && dc2 === 0));
+            setFunc(ar + dr2, ac + dc2, dark);
+          }
+        }
+      }
+    }
+
+    for (var t = 8; t < size - 8; t++) {
+      if (!reserved[6][t]) setFunc(6, t, t % 2 === 0);
+      if (!reserved[t][6]) setFunc(t, 6, t % 2 === 0);
+    }
+    setFunc(size - 8, 8, true);
+
+    // Reserve format info strips
+    for (var f = 0; f < 9; f++) {
+      if (!reserved[8][f]) reserved[8][f] = true;
+      if (!reserved[f][8]) reserved[f][8] = true;
+    }
+    for (var f2 = 0; f2 < 8; f2++) {
+      reserved[8][size - 1 - f2] = true;
+      if (f2 < 7) reserved[size - 1 - f2][8] = true;
+    }
+
+    // Reserve & encode Version info for V7+
+    if (ver >= 7) {
+      var vBits = qrEncodeBchVersion(ver);
+      for (var vi = 0; vi < 18; vi++) {
+        var mod = ((vBits >>> vi) & 1) === 1;
+        var row = Math.floor(vi / 3);
+        var colV = (vi % 3) + size - 11;
+        setFunc(row, colV, mod);
+        setFunc(colV, row, mod);
+      }
+    }
+
+    // Place data bits in zig-zag order
+    var bitStream = [];
+    for (var si = 0; si < finalBytes.length; si++) {
+      for (var sb = 7; sb >= 0; sb--) bitStream.push((finalBytes[si] >>> sb) & 1);
+    }
+    var bitIdx = 0;
+    var dir = -1;
+    var cPos = size - 1;
+    while (cPos > 0) {
+      if (cPos === 6) cPos--;
+      for (var step = 0; step < size; step++) {
+        var rPos = (dir === -1) ? (size - 1 - step) : step;
+        for (var sub = 0; sub < 2; sub++) {
+          var cc2 = cPos - sub;
+          if (!reserved[rPos][cc2]) {
+            var bitVal = (bitIdx < bitStream.length) ? (bitStream[bitIdx++] === 1) : false;
+            m[rPos][cc2] = bitVal;
+          }
+        }
+      }
+      dir = -dir;
+      cPos -= 2;
+    }
+    return { m: m, reserved: reserved };
+  }
+
+  function maskFn(id, r, c) {
+    switch (id) {
+      case 0: return (r + c) % 2 === 0;
+      case 1: return r % 2 === 0;
+      case 2: return c % 3 === 0;
+      case 3: return (r + c) % 3 === 0;
+      case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+      case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+      case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+      case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
+    }
+    return false;
+  }
+
+  function applyFormat(m, maskId) {
+    var fmt = qrEncodeBchFormat(maskId);
+    for (var i = 0; i < 15; i++) {
+      var mod = ((fmt >>> i) & 1) === 1;
+      if (i < 6) m[i][8] = mod;
+      else if (i < 8) m[i + 1][8] = mod;
+      else m[size - 15 + i][8] = mod;
+
+      if (i < 8) m[8][size - i - 1] = mod;
+      else if (i < 9) m[8][15 - i] = mod;
+      else m[8][15 - i - 1] = mod;
+    }
+  }
+
+  function calcPenalty(m) {
+    var score = 0;
+    // N1: 5+ consecutive same color in rows and cols
+    for (var r = 0; r < size; r++) {
+      var run = 1;
+      for (var c = 1; c < size; c++) {
+        if (m[r][c] === m[r][c - 1]) { run++; if (run === 5) score += 3; else if (run > 5) score += 1; }
+        else run = 1;
+      }
+    }
+    for (var c2 = 0; c2 < size; c2++) {
+      var runC = 1;
+      for (var r2 = 1; r2 < size; r2++) {
+        if (m[r2][c2] === m[r2 - 1][c2]) { runC++; if (runC === 5) score += 3; else if (runC > 5) score += 1; }
+        else runC = 1;
+      }
+    }
+    // N2: 2x2 blocks
+    for (var r3 = 0; r3 < size - 1; r3++) {
+      for (var c3 = 0; c3 < size - 1; c3++) {
+        var v0 = m[r3][c3];
+        if (v0 === m[r3 + 1][c3] && v0 === m[r3][c3 + 1] && v0 === m[r3 + 1][c3 + 1]) score += 3;
+      }
+    }
+    // N4: dark ratio deviation
+    var darkCount = 0;
+    for (var r4 = 0; r4 < size; r4++) {
+      for (var c4 = 0; c4 < size; c4++) if (m[r4][c4]) darkCount++;
+    }
+    var pct = (darkCount * 100) / (size * size);
+    score += Math.floor(Math.abs(pct - 50) / 5) * 10;
+    return score;
+  }
+
+  var base = makeBaseGrid();
+  for (var mid = 0; mid < 8; mid++) {
+    var grid = new Array(size);
+    for (var rr = 0; rr < size; rr++) {
+      grid[rr] = base.m[rr].slice();
+      for (var cc = 0; cc < size; cc++) {
+        if (!base.reserved[rr][cc] && maskFn(mid, rr, cc)) {
+          grid[rr][cc] = !grid[rr][cc];
+        }
+      }
+    }
+    applyFormat(grid, mid);
+    var sc = calcPenalty(grid);
+    if (sc < bestScore) {
+      bestScore = sc;
+      bestMat = grid;
+    }
+  }
+  return bestMat;
+}
+
+function generateQrSvg(text) {
+  var mat = qrBuildMatrix(text);
+  if (!mat) return "";
+  var n = mat.length;
+  var quiet = 4;
+  var dim = n + quiet * 2;
+  var parts = [];
+  for (var r = 0; r < n; r++) {
+    for (var c = 0; c < n; c++) {
+      if (mat[r][c]) {
+        parts.push("M" + (c + quiet) + "," + (r + quiet) + "h1v1h-1z");
+      }
+    }
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + dim + ' ' + dim + '" shape-rendering="crispEdges">' +
+    '<rect width="' + dim + '" height="' + dim + '" fill="#ffffff"/>' +
+    '<path d="' + parts.join("") + '" fill="#000000"/>' +
+    '</svg>';
+}
+
+// ====================================================================
+// v1.2.0 QR Share Modal Handlers
+// ====================================================================
+function openQrModal(title, uri) {
+  var m = document.getElementById("qrModal");
+  var titleEl = document.getElementById("qrModalTitle");
+  var svgWrap = document.getElementById("qrSvgWrap");
+  var uriEl = document.getElementById("qrUriText");
+  if (!m) return;
+  if (titleEl) titleEl.textContent = title ? ("QR · " + title) : "Share Server QR";
+  if (uriEl) uriEl.value = uri || "";
+  if (svgWrap) {
+    var svg = uri ? generateQrSvg(uri) : "";
+    if (svg) {
+      svgWrap.innerHTML = svg;
+    } else {
+      svgWrap.innerHTML = '<div class="small" style="color:#111;text-align:center;padding:12px">URI too long for QR matrix. Use Copy URI below.</div>';
+    }
+  }
+  m.className = "modal-bg";
+  m.style.display = "flex";
+}
+
+function closeQrModal() {
+  var m = document.getElementById("qrModal");
+  if (!m) return;
+  m.className = "modal-bg hidden";
+  m.style.display = "none";
+}
+
+function copyQrModalUri() {
+  var uriEl = document.getElementById("qrUriText");
+  if (!uriEl || !uriEl.value) return;
+  copyTextValue(uriEl.value, "Share URI copied.");
+}
+
+function openNodeQrModal(id) {
+  var nodeName = "Server QR";
+  for (var i = 0; i < cachedNodes.length; i++) {
+    if (cachedNodes[i].id === id) {
+      nodeName = cachedNodes[i].name || nodeName;
+      break;
+    }
+  }
+  req("POST", "/api/nodes", { action: "export_uri", id: id }, function (code, text) {
+    if (code === 200) {
+      try {
+        var res = JSON.parse(text);
+        if (res && res.uri) {
+          openQrModal(nodeName, res.uri);
+          return;
+        }
+      } catch (e) { }
+    }
+    var err = text;
+    try { err = JSON.parse(text).error || text; } catch (e) { }
+    showMsg("QR export error: " + err);
+  });
+}
+
+function openEditNodeQrModal() {
+  var name = (document.getElementById("editNodeName") && document.getElementById("editNodeName").value) || "Server QR";
+  var expInp = document.getElementById("editNodeExportURI");
+  if (expInp && expInp.value && expInp.value.trim()) {
+    openQrModal(name, expInp.value.trim());
+    return;
+  }
+  var id = (document.getElementById("editNodeId") && document.getElementById("editNodeId").value) || "";
+  var payload = { action: "export_uri", id: id };
+  if (currentEditTab === "json") {
+    try {
+      payload.outbound = JSON.parse(document.getElementById("editNodeRawJSON").value);
+      payload.name = name;
+      payload.protocol = document.getElementById("editNodeProtocol").value;
+      delete payload.id;
+    } catch (e) {
+      showEditModalErr("Invalid JSON: " + e.message);
+      return;
+    }
+  } else if (!id) {
+    syncVisualToRawJSON();
+    try {
+      payload.outbound = JSON.parse(document.getElementById("editNodeRawJSON").value);
+      payload.name = name;
+      payload.protocol = document.getElementById("editNodeProtocol").value;
+    } catch (e) { }
+  }
+  req("POST", "/api/nodes", payload, function (code, text) {
+    if (code === 200) {
+      try {
+        var res = JSON.parse(text);
+        if (expInp) expInp.value = res.uri || "";
+        if (res && res.uri) {
+          openQrModal(name, res.uri);
+          return;
+        }
+      } catch (e) { }
+    }
+    var err = text;
+    try { err = JSON.parse(text).error || text; } catch (e) { }
+    showEditModalErr("Export QR error: " + err);
+  });
+}
+
+// ====================================================================
+// v1.2.0 Persistent Usage History & Session Analytics
+// ====================================================================
+function formatUsageDuration(sec) {
+  var s = Math.max(0, Math.floor(Number(sec) || 0));
+  if (s < 60) return s + "s";
+  var m = Math.floor(s / 60);
+  var remS = s % 60;
+  if (m < 60) return m + "m " + remS + "s";
+  var h = Math.floor(m / 60);
+  return h + "h " + (m % 60) + "m";
+}
+
+function loadUsage() {
+  req("GET", "/api/usage", null, function (code, text) {
+    if (code === 200) {
+      try {
+        renderUsageSummary(JSON.parse(text));
+      } catch (e) { }
+    }
+  });
+}
+
+function renderUsageSummary(u) {
+  if (!u) return;
+  var tRx = Number(u.today_rx) || 0, tTx = Number(u.today_tx) || 0;
+  var wRx = Number(u.week_rx) || 0, wTx = Number(u.week_tx) || 0;
+  var mRx = Number(u.month_rx) || 0, mTx = Number(u.month_tx) || 0;
+
+  var setTxt = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
+  setTxt("usageTodayVal", formatTotalBytes(tRx + tTx));
+  setTxt("usageTodaySplit", "↓ " + formatTotalBytes(tRx) + " · ↑ " + formatTotalBytes(tTx));
+  setTxt("usageWeekVal", formatTotalBytes(wRx + wTx));
+  setTxt("usageWeekSplit", "↓ " + formatTotalBytes(wRx) + " · ↑ " + formatTotalBytes(wTx));
+  setTxt("usageMonthVal", formatTotalBytes(mRx + mTx));
+  setTxt("usageMonthSplit", "↓ " + formatTotalBytes(mRx) + " · ↑ " + formatTotalBytes(mTx));
+
+  var barsEl = document.getElementById("usageChartBars");
+  if (barsEl) {
+    var dailyMap = {};
+    var dailyArr = Array.isArray(u.daily) ? u.daily : [];
+    for (var i = 0; i < dailyArr.length; i++) {
+      if (dailyArr[i] && dailyArr[i].date) dailyMap[dailyArr[i].date] = dailyArr[i];
+    }
+    var days = [];
+    var maxDayBytes = 1;
+    var now = new Date();
+    for (var d = 13; d >= 0; d--) {
+      var dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d);
+      var iso = dt.getFullYear() + "-" +
+        (dt.getMonth() + 1 < 10 ? "0" : "") + (dt.getMonth() + 1) + "-" +
+        (dt.getDate() < 10 ? "0" : "") + dt.getDate();
+      var entry = dailyMap[iso] || { rx_bytes: 0, tx_bytes: 0 };
+      var rxB = Number(entry.rx_bytes) || 0;
+      var txB = Number(entry.tx_bytes) || 0;
+      if (rxB + txB > maxDayBytes) maxDayBytes = rxB + txB;
+      days.push({ label: iso.slice(8, 10), rx: rxB, tx: txB });
+    }
+    var barHtml = "";
+    for (var bi = 0; bi < days.length; bi++) {
+      var item = days[bi];
+      var tot = item.rx + item.tx;
+      var rxPct = tot > 0 ? Math.max(4, Math.round((item.rx / maxDayBytes) * 100)) : 0;
+      var txPct = tot > 0 ? Math.max(4, Math.round((item.tx / maxDayBytes) * 100)) : 0;
+      barHtml += '<div class="usage-bar-col" title="' + escAttr(item.label + ': ' + formatTotalBytes(tot)) + '">' +
+        '<div class="usage-bar-track">' +
+          (item.rx > 0 ? ('<div class="usage-bar-rx" style="height:' + rxPct + '%"></div>') : '') +
+          (item.tx > 0 ? ('<div class="usage-bar-tx" style="height:' + txPct + '%"></div>') : '') +
+        '</div>' +
+        '<div class="usage-bar-day">' + esc(item.label) + '</div>' +
+      '</div>';
+    }
+    barsEl.innerHTML = barHtml;
+  }
+
+  var sessEl = document.getElementById("usageSessionList");
+  if (sessEl) {
+    var sessions = Array.isArray(u.sessions) ? u.sessions : [];
+    if (!sessions.length) {
+      sessEl.innerHTML = '<div class="node-meta-mono" style="padding:8px">No recorded proxy sessions yet.</div>';
+    } else {
+      var sHtml = "";
+      for (var si = 0; si < sessions.length && si < 20; si++) {
+        var s = sessions[si];
+        var when = s.started_at ? String(s.started_at).replace("T", " ").slice(0, 16) : "--";
+        sHtml += '<div class="usage-session-row">' +
+          '<div style="min-width:0">' +
+            '<div style="font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+              esc(s.node_name || "Unknown Server") +
+            '</div>' +
+            '<div class="node-meta-mono">' +
+              esc(when) + ' &middot; ' + esc((s.proxy_mode || "rule").toUpperCase()) +
+              (s.stack ? ('/' + esc(s.stack)) : '') + ' &middot; ' + esc(formatUsageDuration(s.duration_sec)) +
+            '</div>' +
+          '</div>' +
+          '<div class="node-meta-mono" style="text-align:right;white-space:nowrap">' +
+            '↓ ' + esc(formatTotalBytes(s.rx_bytes || 0)) + '<br>' +
+            '↑ ' + esc(formatTotalBytes(s.tx_bytes || 0)) +
+          '</div>' +
+        '</div>';
+      }
+      sessEl.innerHTML = sHtml;
+    }
+  }
+}
+
+function clearUsageHistory() {
+  req("POST", "/api/usage", { action: "clear" }, function (code, text) {
+    if (code === 200) {
+      try {
+        var res = JSON.parse(text);
+        if (res && res.summary) {
+          renderUsageSummary(res.summary);
+        } else {
+          loadUsage();
+        }
+      } catch (e) {
+        loadUsage();
+      }
+      showMsg("Usage history cleared.");
+    } else {
+      showMsg("Failed to clear usage history.");
+    }
+  });
+}
+
 refreshStatus();
 connectSSE();
 schedulePoll();
+

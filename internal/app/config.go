@@ -31,6 +31,10 @@ type (
 	TetherInterface       = domain.TetherInterface
 	TetherClient          = domain.TetherClient
 	TetherClientsSnapshot = domain.TetherClientsSnapshot
+	DailyUsage            = domain.DailyUsage
+	SessionRecord         = domain.SessionRecord
+	UsageSummary          = domain.UsageSummary
+	PrivateDNSStatus      = domain.PrivateDNSStatus
 )
 
 // Build-time and runtime filesystem paths (overridden via main ldflags and tests).
@@ -57,12 +61,13 @@ var (
 		"/data/vendor/dhcp/*lease*",
 	}
 	WebListenAddr    = "0.0.0.0:9090"
-	AppVersion       = "v1.1.0"
+	AppVersion       = "v1.2.0"
 	DefaultGeoSource = "chocolate4u"
 
 	PersistDir        = "/data/adb/nothing-proxy"
 	PersistBaseConfig = PersistDir + "/config.json"
 	PersistStateFile  = PersistDir + "/state.json"
+	UsageFile         = PersistDir + "/usage.json"
 )
 
 // LogSink writes capped application logs, and TrafficMonitor tracks live WAN traffic stats.
